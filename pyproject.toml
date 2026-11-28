@@ -40,6 +40,7 @@ hf = [
 vad = [
     "silero-vad>=6.3",
     "onnxruntime>=1.32.0",
+    "webrtcvad-wheels>=2.0.14",
     # torch comes with silero-vad; its build is chosen by the extras below.
 ]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
@@ -78,7 +79,7 @@ packages = ["paribus", "testsets"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

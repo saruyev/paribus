@@ -13,6 +13,7 @@ from paribus.engine.features.vad import (
     Span,
     Vad,
     VadConfig,
+    WebRtcConfig,
     build_vad,
     frames_to_spans,
     register_vad,
@@ -96,3 +97,12 @@ def test_silero_config_checks_ranges() -> None:
         SileroConfig(threshold=1.0)
     with pytest.raises(ValidationError):
         SileroConfig(min_silence_ms=-1)
+
+
+def test_webrtc_config_checks_ranges() -> None:
+    """Aggressiveness is 0-3 and frames are 10, 20 or 30 ms."""
+    assert WebRtcConfig().frame_ms == 30
+    with pytest.raises(ValidationError):
+        WebRtcConfig(aggressiveness=4)
+    with pytest.raises(ValidationError):
+        WebRtcConfig(frame_ms=25)  # type: ignore[arg-type]

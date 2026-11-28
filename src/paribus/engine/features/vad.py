@@ -75,6 +75,19 @@ class SileroConfig(VadConfig):
     speech_pad_ms: int = Field(default=30, ge=0)
 
 
+class WebRtcConfig(VadConfig):
+    """Settings of the WebRTC VAD, the classic energy-and-GMM baseline.
+
+    Attributes:
+        aggressiveness: 0 (least) to 3 (most) eager to call a frame non-speech.
+        frame_ms: Length of the frames it judges one by one: 10, 20 or 30 ms.
+    """
+
+    type: Literal["webrtc"] = "webrtc"
+    aggressiveness: int = Field(default=2, ge=0, le=3)
+    frame_ms: Literal[10, 20, 30] = 30
+
+
 def frames_to_spans(pairs: Iterable[tuple[int, int]], sample_rate: int) -> list[Span]:
     """Turn (start, end) positions in frames into spans in seconds.
 
@@ -141,3 +154,21 @@ def _silero(config: SileroConfig) -> Vad:
 
 
 register_vad("silero", SileroConfig, _silero)
+
+
+def _webrtc(config: WebRtcConfig) -> Vad:
+    """Build a `WebRtcVad`, importing it only now, since it needs `paribus[vad]`.
+
+    Raises:
+        ImportError: If the `webrtcvad` package is not installed.
+    """
+    try:
+        from paribus.engine.features.webrtc import WebRtcVad
+    except ModuleNotFoundError as error:
+        if error.name != "webrtcvad":
+            raise
+        raise ImportError("VAD type 'webrtc' needs the extra: pip install 'paribus[vad]'") from None
+    return WebRtcVad(config)
+
+
+register_vad("webrtc", WebRtcConfig, _webrtc)
