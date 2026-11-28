@@ -5,8 +5,9 @@ Usage: `python -m bench.vad --manifest M [--manifest M ...] --grid GRID --out DI
 Every clip is decoded once, at its own rate and with all its channels, and every VAD of
 the grid gets that same audio, the way a pipeline would hand it over. A VAD whose model
 needs another rate resamples its own copy, so that cost is in its timing; loading the
-model is not. Channels are scored together for now, as "speech on any channel", since
-test sets have one truth per file. The run writes three files:
+model is not. A record that names a `channel` gets that channel only and is scored
+against its own truth; any other record is scored as "speech on any channel" against the
+file's one truth. The run writes three files:
 `clips.jsonl` (one line per clip and VAD, with the predicted spans, so scores can be
 recomputed with other settings without running the models again), `summary.csv` (one
 row per set, condition and VAD, plus `all` per set and VAD) and `run.json` (what was
