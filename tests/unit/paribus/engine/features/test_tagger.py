@@ -7,6 +7,7 @@ from paribus.engine.audio import AudioData, Samples
 from paribus.engine.features.tagger import (
     Probs,
     TaggerConfig,
+    audioset_labels,
     build_tagger,
     default_groups,
     group_scores,
@@ -87,6 +88,15 @@ def test_the_shipped_groups_are_music_noise_and_speech() -> None:
     assert "Music" in groups["music"] and "Speech" in groups["speech"]
     assert not set(groups["music"]) & set(groups["noise"])
     assert TaggerConfig(type="x").groups == groups
+
+
+def test_every_shipped_group_class_is_an_audioset_class() -> None:
+    """A misspelled class in the shipped groups would fail every real run."""
+    labels = audioset_labels()
+
+    assert len(labels) == 527 and labels[0] == "Speech"
+    for group, classes in default_groups().items():
+        assert set(classes) <= set(labels), group
 
 
 def test_a_tagger_type_cannot_be_registered_twice() -> None:

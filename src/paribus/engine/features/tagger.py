@@ -32,6 +32,7 @@ type Tags = dict[str, float]
 type Probs = npt.NDArray[np.float32]
 
 _GROUPS_FILE = Path(__file__).with_name("audioset_groups.yaml")
+_LABELS_FILE = Path(__file__).with_name("audioset_labels.txt")
 
 
 class Tagger(Protocol):
@@ -62,6 +63,13 @@ def default_groups() -> dict[str, list[str]]:
     with _GROUPS_FILE.open(encoding="utf-8") as handle:
         groups: dict[str, list[str]] = yaml.safe_load(handle)
     return groups
+
+
+@cache
+def audioset_labels() -> list[str]:
+    """Return the 527 AudioSet class names in model output order, for checkpoints without names."""
+    lines = _LABELS_FILE.read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line and not line.startswith("#")]
 
 
 class TaggerConfig(BaseModel):
@@ -107,6 +115,33 @@ class AstConfig(TaggerConfig):
     type: Literal["ast"] = "ast"
     model: str = "MIT/ast-finetuned-audioset-10-10-0.4593"
     revision: str | None = None
+    batch_size: int = Field(default=8, ge=1)
+    threads: int = Field(default=1, ge=1)
+
+
+class EfficientAtConfig(TaggerConfig):
+    """Settings of an EfficientAT MobileNetV3 tagger (`mn10_as` by default).
+
+    Attributes:
+        width: Width multiplier of the network; 1.0 is `mn10`, and must match the weights.
+        weights_url: Where the trained weights are downloaded from: the author's GitHub
+            release. Downloads are cached by torch.
+        sha256: Checksum the downloaded weights must have, so a changed file fails
+            instead of silently scoring with other weights.
+        batch_size: Windows scored at once; more is faster and uses more memory.
+        threads: CPU threads torch may use. One by default, so speeds compare fairly
+            with the single-threaded VADs.
+    """
+
+    type: Literal["efficientat"] = "efficientat"
+    width: float = Field(default=1.0, gt=0)
+    weights_url: str = (
+        "https://github.com/fschmid56/EfficientAT/releases/download/v0.0.1/mn10_as_mAP_471.pt"
+    )
+    sha256: str = Field(
+        default="0bd7dc2443af498c289a2e739f02ebb515d6aa3fd3ab9db539c86123ae368a4e",
+        pattern=r"^[0-9a-f]{64}$",
+    )
     batch_size: int = Field(default=8, ge=1)
     threads: int = Field(default=1, ge=1)
 
@@ -234,3 +269,22 @@ def _ast(config: AstConfig) -> Tagger:
 
 
 register_tagger("ast", AstConfig, _ast)
+
+
+def _efficientat(config: EfficientAtConfig) -> Tagger:
+    """Build an EfficientAT tagger, importing it only now, since it needs torch.
+
+    Raises:
+        ImportError: If `torch` is not installed.
+    """
+    try:
+        from paribus.engine.features.efficientat import load_efficientat
+    except ModuleNotFoundError as error:
+        if error.name != "torch":
+            raise
+        message = "tagger type 'efficientat' needs the extra: pip install 'paribus[tagger]'"
+        raise ImportError(message) from None
+    return load_efficientat(config)
+
+
+register_tagger("efficientat", EfficientAtConfig, _efficientat)
