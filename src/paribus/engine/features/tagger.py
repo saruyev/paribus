@@ -92,6 +92,25 @@ class TaggerConfig(BaseModel):
         return self.name or self.type
 
 
+class AstConfig(TaggerConfig):
+    """Settings of the AST tagger.
+
+    Attributes:
+        model: Hugging Face model id of the checkpoint.
+        revision: Commit sha of the checkpoint; pin it so a rerun scores with the same
+            weights. None takes the latest, which is fine only for trying things out.
+        batch_size: Windows scored at once; more is faster and uses more memory.
+        threads: CPU threads torch may use. One by default, so speeds compare fairly
+            with the single-threaded VADs.
+    """
+
+    type: Literal["ast"] = "ast"
+    model: str = "MIT/ast-finetuned-audioset-10-10-0.4593"
+    revision: str | None = None
+    batch_size: int = Field(default=8, ge=1)
+    threads: int = Field(default=1, ge=1)
+
+
 def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
     """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
 
@@ -195,3 +214,23 @@ def build_tagger(raw: Mapping[str, Any]) -> Tagger:
         raise ValueError(f"unknown tagger type {tagger_type!r}, known: {known}")
     config_cls, factory = _TAGGER_TYPES[tagger_type]
     return factory(config_cls.model_validate(raw))
+
+
+def _ast(config: AstConfig) -> Tagger:
+    """Build an AST tagger, importing it only now, since it needs `paribus[tagger]`.
+
+    Raises:
+        ImportError: If `transformers` or `torch` is not installed.
+    """
+    try:
+        from paribus.engine.features.ast_tagger import load_ast
+    except ModuleNotFoundError as error:
+        if error.name not in {"transformers", "torch"}:
+            raise
+        raise ImportError(
+            "tagger type 'ast' needs the extra: pip install 'paribus[tagger]'"
+        ) from None
+    return load_ast(config)
+
+
+register_tagger("ast", AstConfig, _ast)
