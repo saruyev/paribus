@@ -332,3 +332,20 @@ def test_lay_needs_mono_turns() -> None:
     stereo = Clip(np.zeros((2, _RATE), dtype=np.float32), _RATE, [[]])
     with pytest.raises(ValueError, match="mono turns"):
         ops.lay([(0, 0.0, stereo)], 2, _RATE)
+
+
+def test_bleed_leaks_each_channel_into_the_other_at_db() -> None:
+    """The right channel gets the left speaker 20 dB down, and the truth is unchanged."""
+    clip = _call()
+    bled = ops.bleed(clip, -20.0)
+    leaked = bled.samples[1, :_RATE] - clip.samples[1, :_RATE]
+    assert 20 * np.log10(_rms(leaked) / _rms(clip.samples[0, :_RATE])) == pytest.approx(
+        -20.0, abs=0.01
+    )
+    assert bled.speech == clip.speech
+
+
+def test_bleed_leaves_mono_alone() -> None:
+    """A mono clip has no other channel to leak from."""
+    clip = _speech()
+    assert ops.bleed(clip, -10.0) is clip

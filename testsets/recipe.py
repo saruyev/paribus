@@ -400,6 +400,30 @@ class Gain(Operation):
         return ops.gain(clip, ctx.value("gain_db", self.db, 2))
 
 
+@register_op("bleed")
+class Bleed(Operation):
+    """Leak each channel into the others `db` below its level: echo or crosstalk on a line.
+
+    The truth stays each channel's own speaker, so detections on the leaked voice count
+    as errors. A mono clip passes through unchanged.
+    """
+
+    db: Range
+
+    shorthand: ClassVar[str | None] = "db"
+
+    @model_validator(mode="after")
+    def _below_zero(self) -> Self:
+        """Reject a leak at or above the channel's own level: that is mixing, not bleed."""
+        if ops.bounds(self.db)[1] >= 0:
+            raise ValueError(f"bleed db must be below 0, got {self.db}")
+        return self
+
+    def apply(self, clip: Clip, ctx: OpContext) -> Clip:
+        """Draw the leak level, record it, apply it."""
+        return ops.bleed(clip, ctx.value("bleed_db", self.db, 2))
+
+
 @register_op("split")
 class Split(Operation):
     """Cut a clip into windows, as a pipeline does before sending long audio to a model.

@@ -269,6 +269,22 @@ def resample(clip: Clip, rate: int) -> Clip:
     return replace(clip, samples=samples, sample_rate=rate)
 
 
+def bleed(clip: Clip, db: float) -> Clip:
+    """Leak every channel into the others at `db` (negative), like echo on a phone line.
+
+    Each channel gets the sum of the other channels, `db` below their level. The speech
+    truth stays as it is: a channel's truth is its own speaker, so a VAD that fires on
+    the leaked voice makes a false detection, as an ASR on that channel would repeat the
+    other side's words. A mono clip has nothing to leak and is returned as it is. If the
+    sum would clip, the whole clip is scaled down, as in `mix`.
+    """
+    if clip.channels == 1:
+        return clip
+    others = clip.samples.sum(axis=0, keepdims=True) - clip.samples
+    leaked = clip.samples + np.float32(10 ** (db / 20)) * others
+    return replace(clip, samples=_peak_safe(leaked.astype(np.float32)))
+
+
 def gain(clip: Clip, db: float) -> Clip:
     """Change the level by `db` decibels, clipping at full scale like an integer file.
 
