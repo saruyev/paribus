@@ -8,7 +8,15 @@ from pydantic import ValidationError
 
 from paribus.engine.audio import Samples
 from paribus.engine.features import vad as vad_module
-from paribus.engine.features.vad import Span, Vad, VadConfig, build_vad, register_vad
+from paribus.engine.features.vad import (
+    SileroConfig,
+    Span,
+    Vad,
+    VadConfig,
+    build_vad,
+    frames_to_spans,
+    register_vad,
+)
 
 
 class _FixedConfig(VadConfig):
@@ -74,3 +82,17 @@ def test_label_prefers_name() -> None:
     """Reports show the name when set, else the type."""
     assert VadConfig(type="silero").label == "silero"
     assert VadConfig(type="silero", name="silero-t0.3").label == "silero-t0.3"
+
+
+def test_frames_to_spans_keeps_full_precision() -> None:
+    """Frame positions become seconds without rounding."""
+    assert frames_to_spans([(160, 8016)], 16000) == [(0.01, 0.501)]
+
+
+def test_silero_config_checks_ranges() -> None:
+    """A threshold outside (0, 1) or a negative duration is rejected."""
+    assert SileroConfig().threshold == 0.5
+    with pytest.raises(ValidationError):
+        SileroConfig(threshold=1.0)
+    with pytest.raises(ValidationError):
+        SileroConfig(min_silence_ms=-1)

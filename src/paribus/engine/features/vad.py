@@ -8,10 +8,10 @@ which validates the rest, so a new VAD is added with `register_vad`, never by ed
 this module.
 """
 
-from collections.abc import Callable, Mapping
-from typing import Any, Protocol
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from paribus.engine.audio import Samples
 
@@ -57,6 +57,34 @@ class VadConfig(BaseModel):
         return self.name or self.type
 
 
+class SileroConfig(VadConfig):
+    """Settings of Silero VAD, passed to its `get_speech_timestamps` as they are.
+
+    Attributes:
+        threshold: Speech probability above which a 32 ms window counts as speech.
+            Lower finds more quiet speech and more false speech in noise.
+        min_speech_ms: Speech shorter than this is dropped.
+        min_silence_ms: Pauses shorter than this do not end a speech span.
+        speech_pad_ms: Each span is widened by this on both sides.
+    """
+
+    type: Literal["silero"] = "silero"
+    threshold: float = Field(default=0.5, gt=0, lt=1)
+    min_speech_ms: int = Field(default=250, ge=0)
+    min_silence_ms: int = Field(default=100, ge=0)
+    speech_pad_ms: int = Field(default=30, ge=0)
+
+
+def frames_to_spans(pairs: Iterable[tuple[int, int]], sample_rate: int) -> list[Span]:
+    """Turn (start, end) positions in frames into spans in seconds.
+
+    Models report speech in frames; converting here, at full precision, keeps every
+    wrapper from rounding on its own (Silero's `return_seconds` rounds to 0.1 s, which
+    would cost a 10 ms metric up to 50 ms on each edge).
+    """
+    return [(start / sample_rate, end / sample_rate) for start, end in pairs]
+
+
 # VAD types by the `type` key of their config: the config class that validates the
 # settings, and the factory that builds the VAD from a validated config.
 _VAD_TYPES: dict[str, tuple[type[VadConfig], Callable[[Any], Vad]]] = {}
@@ -95,3 +123,21 @@ def build_vad(raw: Mapping[str, Any]) -> Vad:
         raise ValueError(f"unknown VAD type {vad_type!r}, known: {known}")
     config_cls, factory = _VAD_TYPES[vad_type]
     return factory(config_cls.model_validate(raw))
+
+
+def _silero(config: SileroConfig) -> Vad:
+    """Build a `SileroVad`, importing it only now, since it needs `paribus[vad]`.
+
+    Raises:
+        ImportError: If the `silero_vad` package is not installed.
+    """
+    try:
+        from paribus.engine.features.silero import SileroVad
+    except ModuleNotFoundError as error:
+        if error.name not in {"silero_vad", "torch"}:
+            raise
+        raise ImportError("VAD type 'silero' needs the extra: pip install 'paribus[vad]'") from None
+    return SileroVad(config)
+
+
+register_vad("silero", SileroConfig, _silero)

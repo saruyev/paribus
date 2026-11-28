@@ -37,6 +37,27 @@ keychain = [
 hf = [
     "datasets>=5.2.0",
 ]
+vad = [
+    "silero-vad>=6.3",
+    "onnxruntime>=1.32.0",
+    # torch comes with silero-vad; its build is chosen by the extras below.
+]
+# Which torch build the environment gets; pick one when syncing with uv. Only uv reads
+# the sources below: `pip install paribus[vad]` leaves the torch build to you.
+# A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
+cpu = [
+    "torch>=2.9",
+]
+
+# The CPU-only build for Linux and Windows: the PyPI one pulls several GB of CUDA
+# libraries. macOS wheels on PyPI are CPU (and MPS) already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14"]
@@ -57,7 +78,7 @@ packages = ["paribus", "testsets"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
