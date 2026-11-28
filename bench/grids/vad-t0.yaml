@@ -1,0 +1,10 @@
+# T0 VAD benchmark: Silero at three thresholds against the WebRTC baseline at three
+# aggressiveness levels. Run: python -m bench.vad --grid bench/grids/vad-t0.yaml ...
+scoring: {frame_ms: 10, collar_ms: 50, min_gap_ms: 250}
+vads:
+  - {type: silero, name: silero-t0.3, threshold: 0.3}
+  - {type: silero, name: silero-t0.5}
+  - {type: silero, name: silero-t0.7, threshold: 0.7}
+  - {type: webrtc, name: webrtc-a1, aggressiveness: 1}
+  - {type: webrtc, name: webrtc-a2}
+  - {type: webrtc, name: webrtc-a3, aggressiveness: 3}
