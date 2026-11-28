@@ -1,0 +1,11 @@
+# T0 tagger benchmark: EfficientAT mn10 (max and mean over 10 s windows) against AST.
+# Run: make bench-tagger, or python -m bench.tagger --grid bench/grids/tagger-t0.yaml ...
+# Truth: backgrounds the T0 recipes mix in, by the source part of `background_id`.
+truth:
+  music: [musan_music]
+  noise: [musan_noise]
+scoring: {baseline: clean, margin: 0.1, threshold: 0.5}
+taggers:
+  - {type: efficientat, name: efficientat-mn10}
+  - {type: efficientat, name: efficientat-mn10-mean, pool: mean}
+  - {type: ast, name: ast, revision: null}  # pinned to a commit sha before the run
