@@ -8,6 +8,7 @@ quality and deterministic.
 """
 
 import hashlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -65,6 +66,17 @@ class AudioData:
         phone call mixes two speakers, which some features want and others must avoid.
         """
         return self.samples.mean(axis=0, dtype=np.float32)
+
+
+def per_channel[T](audio: AudioData, sample_rate: int, run: Callable[[Samples], T]) -> list[T]:
+    """Run a one-channel function on every channel of a copy of `audio` at `sample_rate`.
+
+    This is the usual body of a component that never mixes channels (a VAD, a tagger):
+    `run` gets one channel, shaped (frames,), at the rate its model needs, and its
+    results come back in channel order. `audio` itself is not changed.
+    """
+    copy = audio.resampled(sample_rate)
+    return [run(channel) for channel in copy.samples]
 
 
 def load_audio(record: SampleRecord, sample_rate: int | None = None) -> AudioData:

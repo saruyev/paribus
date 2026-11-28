@@ -1,0 +1,197 @@
+"""Audio tagging: how likely music, noise and speech are in a record's audio.
+
+paribus ships no tagger of its own. A `Tagger` wraps a public AudioSet model (AST,
+EfficientAT) or the user's own one behind one small protocol. Such models score
+hundreds of classes ("Pop music", "Guitar", "Static", ...) on windows of a few seconds;
+a slice rule needs a few words (`music_prob > 0.5`). The helpers here bridge the two:
+`windows` cuts a channel the way the model was trained, `group_scores` turns class
+probabilities into group scores (a group's score is its most likely class), and `pool`
+turns windows into one score per group for the whole channel.
+
+Which classes make up which group is data, not code: `audioset_groups.yaml` next to
+this module, overridable per config. Taggers are built from YAML by `build_tagger`, and
+a new one is added with `register_tagger`, never by editing this module.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from functools import cache
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+import numpy as np
+import numpy.typing as npt
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from paribus.engine.audio import AudioData, Samples, per_channel
+
+# Group name -> probability for one channel, e.g. {"music": 0.93, "speech": 0.99}.
+type Tags = dict[str, float]
+
+# Class probabilities shaped (windows, classes), in the order of the model's labels.
+type Probs = npt.NDArray[np.float32]
+
+_GROUPS_FILE = Path(__file__).with_name("audioset_groups.yaml")
+
+
+class Tagger(Protocol):
+    """An audio tagger, as the rest of paribus sees it.
+
+    Like a VAD, a tagger takes audio exactly as the pipeline has it and never mixes
+    channels; a model that needs another rate resamples its own copy (see
+    `tag_channels`), and that cost is part of the tagger's cost.
+    """
+
+    @property
+    def labels(self) -> Sequence[str]:
+        """Return the model's class names, in the order of its outputs."""
+        ...
+
+    def tags(self, audio: AudioData) -> list[Tags]:
+        """Return the group scores of every channel, in channel order.
+
+        Mono audio gives a list with one entry. Each entry has one score in [0, 1] per
+        group of the tagger's config.
+        """
+        ...
+
+
+@cache
+def default_groups() -> dict[str, list[str]]:
+    """Return the shipped AudioSet groups, read once from `audioset_groups.yaml`."""
+    with _GROUPS_FILE.open(encoding="utf-8") as handle:
+        groups: dict[str, list[str]] = yaml.safe_load(handle)
+    return groups
+
+
+class TaggerConfig(BaseModel):
+    """Settings every tagger has.
+
+    Attributes:
+        type: The registered tagger type.
+        name: Tells two configs of one type apart in reports; defaults to `type`.
+        groups: Group name -> the model classes it is made of. Defaults to the shipped
+            AudioSet groups.
+        window_s: Length of the windows the model scores, in seconds. The default is
+            what the shipped models were trained on.
+        pool: How window scores become one score per channel: `max` notices a short
+            jingle in a long call, `mean` says how much of the call has it.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: str
+    name: str | None = None
+    groups: dict[str, list[str]] = Field(default_factory=default_groups, min_length=1)
+    window_s: float = Field(default=10.0, gt=0)
+    pool: Literal["max", "mean"] = "max"
+
+    @property
+    def label(self) -> str:
+        """Return the name shown in reports: `name` if set, else `type`."""
+        return self.name or self.type
+
+
+def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
+    """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
+
+    The last window is padded with zeros, so a clip shorter than one window still gives
+    one window, and no audio at the end is dropped.
+    """
+    size = max(1, round(window_s * sample_rate))
+    count = max(1, -(-samples.shape[0] // size))
+    padded = np.zeros(count * size, dtype=np.float32)
+    padded[: samples.shape[0]] = samples
+    return padded.reshape(count, size)
+
+
+def group_scores(
+    probs: Probs, labels: Sequence[str], groups: Mapping[str, Sequence[str]]
+) -> npt.NDArray[np.float32]:
+    """Return each group's score per window, shaped (windows, groups), in `groups` order.
+
+    A group's score in a window is the probability of its most likely class there: a
+    window with a guitar is music, however unlikely "Pop music" is.
+
+    Raises:
+        ValueError: If a group names a class the model does not have, so a typo in the
+            groups cannot pass for a score of zero.
+    """
+    index = {label: position for position, label in enumerate(labels)}
+    columns = []
+    for group, classes in groups.items():
+        unknown = [name for name in classes if name not in index]
+        if unknown:
+            raise ValueError(f"group {group!r} names classes the model does not have: {unknown}")
+        columns.append(probs[:, [index[name] for name in classes]].max(axis=1))
+    return np.stack(columns, axis=1).astype(np.float32)
+
+
+def pool(scores: npt.NDArray[np.float32], groups: Sequence[str], how: str) -> Tags:
+    """Turn per-window group scores into one score per group, by `max` or `mean`."""
+    pooled = scores.max(axis=0) if how == "max" else scores.mean(axis=0)
+    return {group: float(score) for group, score in zip(groups, pooled, strict=True)}
+
+
+def tag_channels(
+    audio: AudioData,
+    sample_rate: int,
+    classify: Callable[[Samples], Probs],
+    labels: Sequence[str],
+    config: TaggerConfig,
+) -> list[Tags]:
+    """Score every channel of `audio`: the usual body of `Tagger.tags`.
+
+    Each channel of a copy at `sample_rate` is cut into windows, `classify` scores them
+    all at once (windows, frames) -> (windows, classes), and the class probabilities are
+    grouped and pooled. A model wrapper only has to supply `classify`.
+    """
+
+    def channel(samples: Samples) -> Tags:
+        """Score one channel."""
+        probs = classify(windows(samples, sample_rate, config.window_s))
+        scores = group_scores(probs, labels, config.groups)
+        return pool(scores, list(config.groups), config.pool)
+
+    return per_channel(audio, sample_rate, channel)
+
+
+# Tagger types by the `type` key of their config: the config class that validates the
+# settings, and the factory that builds the tagger from a validated config.
+_TAGGER_TYPES: dict[str, tuple[type[TaggerConfig], Callable[[Any], Tagger]]] = {}
+
+
+def register_tagger[C: TaggerConfig](
+    tagger_type: str, config_cls: type[C], factory: Callable[[C], Tagger]
+) -> None:
+    """Make `tagger_type` buildable by `build_tagger`.
+
+    A type can be registered only once, so a plugin cannot silently replace a built-in
+    tagger.
+
+    Raises:
+        ValueError: If `tagger_type` is already registered.
+    """
+    if tagger_type in _TAGGER_TYPES:
+        raise ValueError(f"tagger type {tagger_type!r} is already registered")
+    _TAGGER_TYPES[tagger_type] = (config_cls, factory)
+
+
+def build_tagger(raw: Mapping[str, Any]) -> Tagger:
+    """Build a tagger from its settings as written in YAML, picking the class by `type`.
+
+    The whole mapping is validated by the registered config class, so unknown keys and
+    wrong values fail here, before any model is loaded.
+
+    Raises:
+        ValueError: If `type` is missing or not registered.
+        ValidationError: If the settings do not match the type's config.
+    """
+    tagger_type = raw.get("type")
+    known = ", ".join(sorted(_TAGGER_TYPES)) or "none registered"
+    if tagger_type is None:
+        raise ValueError(f"tagger config needs a 'type', one of: {known}")
+    if tagger_type not in _TAGGER_TYPES:
+        raise ValueError(f"unknown tagger type {tagger_type!r}, known: {known}")
+    config_cls, factory = _TAGGER_TYPES[tagger_type]
+    return factory(config_cls.model_validate(raw))
