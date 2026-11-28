@@ -37,6 +37,28 @@ keychain = [
 hf = [
     "datasets>=5.2.0",
 ]
+vad = [
+    "silero-vad>=6.3",
+    "onnxruntime>=1.32.0",
+    "webrtcvad-wheels>=2.0.14",
+    # torch comes with silero-vad; its build is chosen by the extras below.
+]
+# Which torch build the environment gets; pick one when syncing with uv. Only uv reads
+# the sources below: `pip install paribus[vad]` leaves the torch build to you.
+# A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
+cpu = [
+    "torch>=2.9",
+]
+
+# The CPU-only build for Linux and Windows: the PyPI one pulls several GB of CUDA
+# libraries. macOS wheels on PyPI are CPU (and MPS) already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14"]
@@ -53,11 +75,11 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 python_version = "3.13"
 strict = true
 mypy_path = "src:."
-packages = ["paribus", "testsets"]
+packages = ["paribus", "testsets", "bench"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -67,7 +89,7 @@ disallow_any_generics = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The repository root, so tests can import the `testsets` package that lives outside src/.
+# The repository root, so tests can import `testsets` and `bench`, which live outside src/.
 pythonpath = ["."]
 addopts = "--import-mode=importlib"
 markers = ["integration: needs more than unit scope"]
