@@ -196,6 +196,33 @@ def join(first: Clip, silence: Samples, second: Clip) -> Clip:
     return replace(first, samples=samples, speech=speech)
 
 
+def lay(turns: list[tuple[int, float, Clip]], channels: int, sample_rate: int) -> Clip:
+    """Place mono clips on channels at given times: a call with one speaker per channel.
+
+    Each turn is (channel, start in seconds, mono clip). A channel is digital silence
+    wherever none of its turns plays, and its speech is its turns' spans moved to where
+    they start. Turns on different channels may overlap in time (an interruption).
+
+    Raises:
+        ValueError: If a turn is not mono, has another rate, or names a missing channel.
+    """
+    for channel, _, clip in turns:
+        if clip.channels != 1 or clip.sample_rate != sample_rate:
+            raise ValueError(f"lay needs mono turns at {sample_rate} Hz")
+        if not 0 <= channel < channels:
+            raise ValueError(f"turn on channel {channel}, the clip has {channels}")
+    starts = [round(start * sample_rate) for _, start, _ in turns]
+    frames = max(
+        (first + clip.frames for first, (_, _, clip) in zip(starts, turns, strict=True)), default=0
+    )
+    samples = np.zeros((channels, frames), dtype=np.float32)
+    speech: Speech = [[] for _ in range(channels)]
+    for first, (channel, _, clip) in zip(starts, turns, strict=True):
+        samples[channel, first : first + clip.frames] += clip.samples[0]
+        speech[channel] += _shift(clip.speech, first / sample_rate)[0]
+    return Clip(samples, sample_rate, [sorted(spans) for spans in speech])
+
+
 def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
     """Cut a clip into windows of `seconds`, each starting `seconds - overlap` after the last.
 

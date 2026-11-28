@@ -489,3 +489,101 @@ def test_resample_before_or_after_split_gives_the_same_pieces(inputs: Path, tmp_
     assert by_order["whole"] == by_order["pieces"]
     out = tmp_path / "out" / "tiny"
     assert all(_rate_of(out / row["audio"]) == 8000 for row in rows)
+
+
+@pytest.fixture
+def talkers(tmp_path: Path) -> Path:
+    """`talkers/`: speakers 11 and 22 with three 1-second phrases each."""
+    for speaker in ["11", "22"]:
+        for number in range(3):
+            name = f"{speaker}-0-{number}"
+            _write_tone(tmp_path / "talkers" / f"{name}.wav", 1.0, 300 + int(speaker))
+            (tmp_path / "talkers" / f"{name}.txt").write_text(name, encoding="utf-8")
+    return tmp_path / "talkers"
+
+
+def _dialogue_recipe(root: Path, take: int = 1, **dialogue: Any) -> Recipe:
+    """A recipe that pairs the talkers into dialogues."""
+    return Recipe.model_validate(
+        {
+            "name": "calls",
+            "seed": 5,
+            "speech": [
+                {
+                    "source": {
+                        "type": "folder",
+                        "root": str(root),
+                        "license": "CC0-1.0",
+                        "transcripts": "reference",
+                    },
+                    "take": take,
+                    "dialogue": {"seconds": [4, 6], "turn_gap": 0.5, **dialogue},
+                }
+            ],
+            "conditions": [{"name": "clean"}],
+        }
+    )
+
+
+def test_dialogue_puts_each_speaker_on_its_own_channel(talkers: Path, tmp_path: Path) -> None:
+    """Turns alternate 0.5 s apart; each channel record has its own truth, text and speaker.
+
+    Four 1-second turns end at 5.5 s; a fifth would end past the 6 s bound. The last two
+    phrases make a 2.5 s leftover, which is shorter than 4 s and dropped.
+    """
+    manifest = build(_dialogue_recipe(talkers), tmp_path / "out")
+
+    rows = _rows(manifest)
+
+    assert [row["channel"] for row in rows] == [0, 1]
+    assert rows[0]["audio"] == rows[1]["audio"]
+    assert rows[0]["group_id"] == rows[1]["group_id"] == rows[0]["id"].rsplit("/ch", 1)[0]
+    assert rows[0]["speech_segments"] == [[0.0, 1.0], [3.0, 4.0]]
+    assert rows[1]["speech_segments"] == [[1.5, 2.5], [4.5, 5.5]]
+    first, second = (row["meta"]["speaker"] for row in rows)
+    assert {first, second} == {"11", "22"}
+    assert rows[0]["reference"] == f"{first}-0-0 {first}-0-1"
+    assert rows[0]["meta"]["dialogue_turns"] == 4
+    with wave.open(str(manifest.parent / rows[0]["audio"])) as clip:
+        assert clip.getnchannels() == 2
+        assert clip.getnframes() == int(5.5 * _RATE)
+
+
+def test_dialogue_interruptions_overlap_but_never_jump_ahead(talkers: Path, tmp_path: Path) -> None:
+    """A gap far below zero: B starts with A, and A goes on only after A's own turn.
+
+    Each dialogue is three turns, X 0-1, Y 0-1, X 1-2, reaching the fixed 2 s length;
+    only the first two overlap. Whose turn opens a dialogue alternates, so the
+    channel with two turns can be either.
+    """
+    manifest = build(_dialogue_recipe(talkers, seconds=2.0, turn_gap=-5.0), tmp_path / "out")
+
+    rows = _rows(manifest)
+
+    assert sorted(row["speech_segments"] for row in rows) == [
+        [[0.0, 1.0]],
+        [[0.0, 1.0], [1.0, 2.0]],
+    ]
+    assert rows[0]["meta"]["dialogue_overlap"] == 1.0
+
+
+def test_dialogue_needs_mono_phrases(tmp_path: Path) -> None:
+    """Stereo phrases cannot be put on one channel each."""
+    root = tmp_path / "stereo"
+    root.mkdir()
+    for name in ["11-0-0", "22-0-0"]:
+        with wave.open(str(root / f"{name}.wav"), "wb") as out:
+            out.setnchannels(2)
+            out.setsampwidth(2)
+            out.setframerate(_RATE)
+            out.writeframes(np.zeros(2 * _RATE, dtype="<i2").tobytes())
+    with pytest.raises(ValueError, match="need mono phrases"):
+        build(_dialogue_recipe(root), tmp_path / "out")
+
+
+def test_dialogue_and_concat_do_not_mix(talkers: Path) -> None:
+    """A speech input joins phrases one way only."""
+    recipe = _dialogue_recipe(talkers).model_dump()
+    recipe["speech"][0]["concat"] = {"seconds": 4}
+    with pytest.raises(ValueError, match="concat or dialogue, not both"):
+        Recipe.model_validate(recipe)

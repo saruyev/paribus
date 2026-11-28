@@ -315,3 +315,20 @@ def test_union_is_speech_on_any_channel() -> None:
         (0.0, 2.0),
         (3.0, 5.0),
     ]
+
+
+def test_lay_places_turns_on_their_channels() -> None:
+    """Each turn plays on its channel from its start; the other channel stays silent."""
+    turn = _speech(0.5)
+    laid = ops.lay([(0, 0.0, turn), (1, 0.25, turn)], 2, _RATE)
+    assert laid.samples.shape == (2, int(0.75 * _RATE))
+    assert laid.speech == [[(0.0, 0.5)], [(0.25, 0.75)]]
+    assert not laid.samples[0, int(0.5 * _RATE) :].any()
+    assert not laid.samples[1, : int(0.25 * _RATE)].any()
+
+
+def test_lay_needs_mono_turns() -> None:
+    """A stereo turn has no single channel to go on."""
+    stereo = Clip(np.zeros((2, _RATE), dtype=np.float32), _RATE, [[]])
+    with pytest.raises(ValueError, match="mono turns"):
+        ops.lay([(0, 0.0, stereo)], 2, _RATE)
