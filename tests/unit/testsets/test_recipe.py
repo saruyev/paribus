@@ -7,7 +7,17 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from testsets.recipe import Codec, Generate, Mix, Operation, Pad, Resample, load_recipe, register_op
+from testsets.recipe import (
+    Bleed,
+    Codec,
+    Generate,
+    Mix,
+    Operation,
+    Pad,
+    Resample,
+    load_recipe,
+    register_op,
+)
 
 _SPEECH = {"source": {"type": "folder", "root": "speech", "license": "CC-BY-4.0"}, "take": 5}
 _BACKGROUNDS = {"music": {"source": {"type": "folder", "root": "music", "license": "CC-BY-3.0"}}}
@@ -203,3 +213,10 @@ def test_an_error_inside_a_plugin_is_not_hidden(tmp_path: Path) -> None:
 
     with pytest.raises(ModuleNotFoundError, match="no_such_dependency"):
         load_recipe(path)
+
+
+def test_bleed_must_stay_below_the_channel_level() -> None:
+    """A leak at 0 dB or louder is a mix, not bleed."""
+    assert Bleed(db=(-30.0, -15.0)).db == (-30.0, -15.0)
+    with pytest.raises(ValueError, match="below 0"):
+        Bleed(db=(-10.0, 0.0))

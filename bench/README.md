@@ -50,7 +50,7 @@ make bench-vad DATA=/data/paribus                 # sets and results in another 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SETS` | `t0-components t0-long` | Folders under `$(DATA)/testsets`, one `--manifest` each |
+| `SETS` | `t0-components t0-long t0-stereo` | Folders under `$(DATA)/testsets`, one `--manifest` each |
 | `GRID` | `bench/grids/vad-t0.yaml` | The grid file |
 | `DATA` | `~/.cache/paribus` | Where test sets are read from and results written to |
 
@@ -128,8 +128,16 @@ their model at 16 kHz) resamples its own copy; the audio itself stays as it came
 whatever runs after the VAD.
 
 Channels are never mixed: averaging the two sides of a call mixes two speakers. A VAD
-returns spans for each channel. Test sets carry one truth per file, so the score compares
-"speech on any channel" with it; the per-channel spans are kept in `clips.jsonl`.
+returns spans for each channel. What its spans are compared with depends on the record:
+
+- **A record with `channel`** (a call with one speaker per channel, like `t0-stereo`)
+  points at one channel of the file and carries that channel's own truth. The VAD gets
+  only that channel and is scored against its speaker alone, so the other speaker leaking
+  in (`bleed`) counts as false triggers, as it would in your pipeline.
+- **A record without `channel`** has one truth for the whole file, so the score compares
+  "speech on any channel" with it.
+
+Either way, the per-channel spans are kept in `clips.jsonl`.
 
 Only the `speech()` call is timed, so the RTF (VAD seconds per second of audio) includes
 the VAD's own resampling but not decoding or loading the model. Silero runs on one CPU thread: its package pins
@@ -163,7 +171,8 @@ from word timestamps you trust), write a manifest for it:
   starts and ends, not every pause.
 - Audio paths are relative to the manifest. Any format paribus decodes works (wav, flac,
   mp3, ogg, opus, m4a, webm), at any rate and channel count. The VADs get the audio as it
-  is, and each channel is scored separately before the channels are combined.
+  is. A stereo call with one speaker per side is two records on the same file, each with
+  `"channel": 0` or `1` and its own `speech_segments`.
 
 Every manifest field is described on `SampleRecord` in `src/paribus/engine/types.py`.
 

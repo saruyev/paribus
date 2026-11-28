@@ -6,6 +6,11 @@ a new `Clip`; nothing is modified in place and nothing is random except through 
 `speech` (where speech is, in seconds) true, since that is the ground truth the VAD and
 hallucination benchmarks are scored against.
 
+Speech is kept per channel, never merged across channels: in a call recorded with one
+speaker per channel, "speech on the left" and "speech on the right" are different truths.
+A clip has either one list of spans per channel, or a single list that holds for the
+clip as a whole (a stereo file whose source gave one truth for the file).
+
 A clip has one or more channels, shaped (channels, frames). Fills (silence, a noise
 floor, a background stretch) are mono, shaped (frames,), and the operations that add
 them put the same fill on every channel.
@@ -21,6 +26,8 @@ import soxr
 
 type Samples = npt.NDArray[np.float32]
 type Span = tuple[float, float]
+# Speech spans per channel; a single list holds for the whole clip (see the module docs).
+type Speech = list[list[Span]]
 
 # Peak level a mix is scaled down to when it would clip; a little under 1.0 so a later
 # codec or resampler overshoot does not clip either.
@@ -40,25 +47,31 @@ class Clip:
     Attributes:
         samples: float32 samples, shaped (channels, frames); mono is one channel.
         sample_rate: Frames per second.
-        speech: Spans of speech in seconds, in any channel; empty for a clip without
-            speech.
+        speech: Spans of speech in seconds, one list per channel, or a single list for
+            the clip as a whole; `[[]]` for a clip without speech.
         offset: Where the clip starts, in seconds, in the clip it was cut from by `split`;
             0 for a clip that was not cut. Operations after the cut do not change it.
     """
 
     samples: Samples
     sample_rate: int
-    speech: list[Span]
+    speech: Speech
     offset: float = 0.0
 
     def __post_init__(self) -> None:
-        """Reject samples that are not (channels, frames), e.g. a forgotten mono axis.
+        """Reject samples that are not (channels, frames), and speech that fits no channels.
 
         Raises:
-            ValueError: If `samples` is not two-dimensional with at least one channel.
+            ValueError: If `samples` is not two-dimensional with at least one channel, or
+                `speech` has neither one list nor one list per channel.
         """
         if self.samples.ndim != 2 or self.samples.shape[0] == 0:
             raise ValueError(f"clip samples must be (channels, frames), got {self.samples.shape}")
+        if len(self.speech) not in {1, self.samples.shape[0]}:
+            raise ValueError(
+                f"clip speech needs one list or one per channel ({self.samples.shape[0]}), "
+                f"got {len(self.speech)}"
+            )
 
     @property
     def channels(self) -> int:
@@ -74,6 +87,16 @@ class Clip:
     def seconds(self) -> float:
         """Length of the clip in seconds."""
         return self.frames / self.sample_rate
+
+    @property
+    def per_channel(self) -> bool:
+        """Whether speech is known for each channel apart, not only for the whole clip."""
+        return self.channels > 1 and len(self.speech) == self.channels
+
+    @property
+    def has_speech(self) -> bool:
+        """Whether any channel has any speech."""
+        return any(self.speech)
 
 
 def draw(value: float | tuple[float, float], rng: np.random.Generator) -> float:
@@ -112,24 +135,34 @@ def mix(clip: Clip, background: Samples, snr_db: float) -> Clip:
     """Add `background` under the speech so that speech is `snr_db` louder (by RMS).
 
     The speech level is measured over the speech spans only, so silence added by an
-    earlier `pad` does not make the background louder than intended, and over all
-    channels together. The mono `background` goes on every channel and must be as long
-    as the clip (see `excerpt`). If the mix would clip, the whole clip is scaled down,
-    which keeps the SNR.
+    earlier `pad` does not make the background louder than intended. With speech known
+    per channel, each channel gets its own gain against its own speaker, so a quiet side
+    of a call gets the same SNR as a loud one; a channel without any speech gets the gain
+    of the whole clip. The mono `background` goes on every channel and must be as long as
+    the clip (see `excerpt`). If the mix would clip, the whole clip is scaled down, which
+    keeps the SNR.
 
     Raises:
         ValueError: If the clip has no speech or the background is silent or too short.
     """
-    if not clip.speech:
+    if not clip.has_speech:
         raise ValueError("mix needs speech to set the level against")
     if background.shape[0] != clip.frames:
         raise ValueError(f"background has {background.shape[0]} frames, clip has {clip.frames}")
     background_rms = _rms(background)
     if background_rms == 0:
         raise ValueError("background is silent, so no gain gives the requested SNR")
-    speech_rms = _rms(np.concatenate(_speech_parts(clip), axis=1))
-    gain = speech_rms / (background_rms * 10 ** (snr_db / 20))
-    return replace(clip, samples=_peak_safe(clip.samples + gain * background[None, :]))
+    target = background_rms * 10 ** (snr_db / 20)
+    spans = clip.speech[0] if len(clip.speech) == 1 else union(clip.speech)
+    whole = _rms(_speech_parts(clip.samples, spans, clip.sample_rate))
+    gains = np.full((clip.channels, 1), whole / target, dtype=np.float64)
+    if clip.per_channel:
+        for index, spans in enumerate(clip.speech):
+            if spans:
+                own = _speech_parts(clip.samples[index : index + 1], spans, clip.sample_rate)
+                gains[index] = _rms(own) / target
+    mixed = clip.samples + (gains * background[None, :]).astype(np.float32)
+    return replace(clip, samples=_peak_safe(mixed))
 
 
 def pad(clip: Clip, before: Samples, after: Samples) -> Clip:
@@ -137,14 +170,14 @@ def pad(clip: Clip, before: Samples, after: Samples) -> Clip:
     shift = before.shape[0] / clip.sample_rate
     parts = [_on_channels(before, clip.channels), clip.samples, _on_channels(after, clip.channels)]
     samples = np.concatenate(parts, axis=1).astype(np.float32)
-    speech = [(start + shift, end + shift) for start, end in clip.speech]
-    return replace(clip, samples=samples, speech=speech)
+    return replace(clip, samples=samples, speech=_shift(clip.speech, shift))
 
 
 def join(first: Clip, silence: Samples, second: Clip) -> Clip:
     """Play `first`, then mono `silence` on every channel, then `second`.
 
-    The second clip's speech spans move by everything before it; the first's stay.
+    The second clip's speech spans move by everything before it; the first's stay. If
+    either clip knows its speech per channel, so does the result.
 
     Raises:
         ValueError: If the clips have different sample rates or channel counts.
@@ -156,8 +189,38 @@ def join(first: Clip, silence: Samples, second: Clip) -> Clip:
     gap = _on_channels(silence, first.channels)
     samples = np.concatenate([first.samples, gap, second.samples], axis=1).astype(np.float32)
     shift = (first.frames + silence.shape[0]) / first.sample_rate
-    moved = [(start + shift, end + shift) for start, end in second.speech]
-    return replace(first, samples=samples, speech=[*first.speech, *moved])
+    ours, theirs = first.speech, _shift(second.speech, shift)
+    if len(ours) != len(theirs):  # one is per channel: spread the other on every channel
+        ours, theirs = _spread(ours, first.channels), _spread(theirs, first.channels)
+    speech = [[*a, *b] for a, b in zip(ours, theirs, strict=True)]
+    return replace(first, samples=samples, speech=speech)
+
+
+def lay(turns: list[tuple[int, float, Clip]], channels: int, sample_rate: int) -> Clip:
+    """Place mono clips on channels at given times: a call with one speaker per channel.
+
+    Each turn is (channel, start in seconds, mono clip). A channel is digital silence
+    wherever none of its turns plays, and its speech is its turns' spans moved to where
+    they start. Turns on different channels may overlap in time (an interruption).
+
+    Raises:
+        ValueError: If a turn is not mono, has another rate, or names a missing channel.
+    """
+    for channel, _, clip in turns:
+        if clip.channels != 1 or clip.sample_rate != sample_rate:
+            raise ValueError(f"lay needs mono turns at {sample_rate} Hz")
+        if not 0 <= channel < channels:
+            raise ValueError(f"turn on channel {channel}, the clip has {channels}")
+    starts = [round(start * sample_rate) for _, start, _ in turns]
+    frames = max(
+        (first + clip.frames for first, (_, _, clip) in zip(starts, turns, strict=True)), default=0
+    )
+    samples = np.zeros((channels, frames), dtype=np.float32)
+    speech: Speech = [[] for _ in range(channels)]
+    for first, (channel, _, clip) in zip(starts, turns, strict=True):
+        samples[channel, first : first + clip.frames] += clip.samples[0]
+        speech[channel] += _shift(clip.speech, first / sample_rate)[0]
+    return Clip(samples, sample_rate, [sorted(spans) for spans in speech])
 
 
 def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
@@ -182,11 +245,7 @@ def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
     for first in range(0, max(clip.frames, 1), hop):
         last = min(first + window, clip.frames)
         start, end = first / rate, last / rate
-        speech = [
-            (max(a, start) - start, min(b, end) - start)
-            for a, b in clip.speech
-            if min(b, end) > max(a, start)
-        ]
+        speech = [_cut(spans, start, end) for spans in clip.speech]
         piece = Clip(clip.samples[:, first:last].copy(), rate, speech, clip.offset + start)
         pieces.append(piece)
         if last == clip.frames:
@@ -197,7 +256,7 @@ def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
 def generate(fill: Samples, sample_rate: int, channels: int = 1) -> Clip:
     """A clip without speech: mono `fill` (silence, a floor, a background) on every channel."""
     samples = _on_channels(fill, channels).astype(np.float32)
-    return Clip(samples=samples, sample_rate=sample_rate, speech=[])
+    return Clip(samples=samples, sample_rate=sample_rate, speech=[[]])
 
 
 def resample(clip: Clip, rate: int) -> Clip:
@@ -208,6 +267,22 @@ def resample(clip: Clip, rate: int) -> Clip:
     samples = soxr.resample(clip.samples.T, clip.sample_rate, rate, quality="HQ")
     samples = np.ascontiguousarray(samples.T, dtype=np.float32).reshape(clip.channels, -1)
     return replace(clip, samples=samples, sample_rate=rate)
+
+
+def bleed(clip: Clip, db: float) -> Clip:
+    """Leak every channel into the others at `db` (negative), like echo on a phone line.
+
+    Each channel gets the sum of the other channels, `db` below their level. The speech
+    truth stays as it is: a channel's truth is its own speaker, so a VAD that fires on
+    the leaked voice makes a false detection, as an ASR on that channel would repeat the
+    other side's words. A mono clip has nothing to leak and is returned as it is. If the
+    sum would clip, the whole clip is scaled down, as in `mix`.
+    """
+    if clip.channels == 1:
+        return clip
+    others = clip.samples.sum(axis=0, keepdims=True) - clip.samples
+    leaked = clip.samples + np.float32(10 ** (db / 20)) * others
+    return replace(clip, samples=_peak_safe(leaked.astype(np.float32)))
 
 
 def gain(clip: Clip, db: float) -> Clip:
@@ -235,7 +310,7 @@ def codec(clip: Clip, name: str, bitrate: int | None = None) -> Clip:
     container_format, codec_name = _CODECS[name]
     encoded = _encode(clip, container_format, codec_name, bitrate)
     decoded, rate = _decode(encoded, clip.channels)
-    decoded = resample(Clip(decoded, rate, []), clip.sample_rate).samples
+    decoded = resample(Clip(decoded, rate, [[]]), clip.sample_rate).samples
     missing = max(0, clip.frames - decoded.shape[1])
     decoded = np.pad(decoded, ((0, 0), (0, missing)))[:, : clip.frames]
     return replace(clip, samples=decoded.astype(np.float32))
@@ -283,10 +358,40 @@ def _on_channels(fill: Samples, channels: int) -> Samples:
     return np.broadcast_to(fill, (channels, fill.shape[0]))
 
 
-def _speech_parts(clip: Clip) -> list[Samples]:
-    """The clip's samples inside its speech spans, every channel, each (channels, frames)."""
-    rate = clip.sample_rate
-    return [clip.samples[:, int(start * rate) : int(end * rate)] for start, end in clip.speech]
+def union(speech: Speech) -> list[Span]:
+    """Return where any channel has speech, as sorted spans that do not overlap."""
+    merged: list[Span] = []
+    for start, end in sorted(span for spans in speech for span in spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _spread(speech: Speech, channels: int) -> Speech:
+    """Return one list per channel, repeating a whole-clip list on each channel."""
+    return speech if len(speech) == channels else [list(speech[0]) for _ in range(channels)]
+
+
+def _shift(speech: Speech, seconds: float) -> Speech:
+    """Move every span of every channel later by `seconds`."""
+    return [[(start + seconds, end + seconds) for start, end in spans] for spans in speech]
+
+
+def _cut(spans: list[Span], start: float, end: float) -> list[Span]:
+    """Keep the parts of `spans` inside [start, end), made local to `start`."""
+    return [
+        (max(a, start) - start, min(b, end) - start)
+        for a, b in spans
+        if min(b, end) > max(a, start)
+    ]
+
+
+def _speech_parts(samples: Samples, spans: list[Span], sample_rate: int) -> Samples:
+    """The samples inside `spans`, joined along time, shaped (channels, frames)."""
+    parts = [samples[:, int(start * sample_rate) : int(end * sample_rate)] for start, end in spans]
+    return np.concatenate(parts, axis=1) if parts else samples[:, :0]
 
 
 def _rms(samples: Samples) -> float:

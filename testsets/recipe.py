@@ -90,6 +90,31 @@ class Concat(_Model):
     separator: str = Field(default="-", min_length=1)
 
 
+class Dialogue(_Model):
+    """Two speakers taking turns, one per channel, like a call recorded in stereo.
+
+    Speakers are paired at random (two different people), and their phrases alternate:
+    A, B, A, B. Each channel holds only its speaker, with digital silence while the other
+    talks, and gets its own speech truth, so components are scored per channel.
+
+    Attributes:
+        seconds: Target length of each dialogue, drawn per dialogue; a dialogue shorter
+            than the low end (a speaker ran out of phrases) is dropped.
+        turn_gap: Time from the end of one turn to the start of the next, drawn per
+            turn. Negative is an interruption: the turns overlap, but a turn never starts
+            before the one it interrupts, nor before its speaker's previous turn ended.
+        speaker_by: `id_head` takes the record id up to its first `separator`
+            (`1089-134686-0000` -> `1089`, the LibriSpeech speaker); any other value is a
+            `meta` key that names the speaker.
+        separator: Separator for `id_head`.
+    """
+
+    seconds: Range
+    turn_gap: Range = (-0.3, 1.0)
+    speaker_by: str = "id_head"
+    separator: str = Field(default="-", min_length=1)
+
+
 class SpeechInput(_Model):
     """Where source phrases come from and how many to take.
 
@@ -99,12 +124,22 @@ class SpeechInput(_Model):
         duration: Keep only phrases whose length in seconds is within `[low, high]`;
             with `concat`, this filters the phrases before they are joined.
         concat: Join phrases into long clips before any condition is applied.
+        dialogue: Pair speakers into two-channel dialogues before any condition; not
+            together with `concat`.
     """
 
     source: SourceSettings
     take: int = Field(ge=1)
     duration: tuple[float, float] | None = None
     concat: Concat | None = None
+    dialogue: Dialogue | None = None
+
+    @model_validator(mode="after")
+    def _one_way_to_join(self) -> Self:
+        """Reject `concat` with `dialogue`: a phrase goes into one kind of long clip."""
+        if self.concat is not None and self.dialogue is not None:
+            raise ValueError("a speech input takes concat or dialogue, not both")
+        return self
 
     @field_validator("duration")
     @classmethod
@@ -363,6 +398,30 @@ class Gain(Operation):
     def apply(self, clip: Clip, ctx: OpContext) -> Clip:
         """Draw the gain, record it, apply it."""
         return ops.gain(clip, ctx.value("gain_db", self.db, 2))
+
+
+@register_op("bleed")
+class Bleed(Operation):
+    """Leak each channel into the others `db` below its level: echo or crosstalk on a line.
+
+    The truth stays each channel's own speaker, so detections on the leaked voice count
+    as errors. A mono clip passes through unchanged.
+    """
+
+    db: Range
+
+    shorthand: ClassVar[str | None] = "db"
+
+    @model_validator(mode="after")
+    def _below_zero(self) -> Self:
+        """Reject a leak at or above the channel's own level: that is mixing, not bleed."""
+        if ops.bounds(self.db)[1] >= 0:
+            raise ValueError(f"bleed db must be below 0, got {self.db}")
+        return self
+
+    def apply(self, clip: Clip, ctx: OpContext) -> Clip:
+        """Draw the leak level, record it, apply it."""
+        return ops.bleed(clip, ctx.value("bleed_db", self.db, 2))
 
 
 @register_op("split")

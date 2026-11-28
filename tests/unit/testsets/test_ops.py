@@ -17,7 +17,7 @@ def _tone(seconds: float = 1.0, hz: float = 440, level: float = 0.1) -> np.ndarr
 
 def _speech(seconds: float = 1.0) -> Clip:
     """A clip that is speech from start to end."""
-    return Clip(_tone(seconds)[None, :], _RATE, [(0.0, seconds)])
+    return Clip(_tone(seconds)[None, :], _RATE, [[(0.0, seconds)]])
 
 
 def _rms(samples: np.ndarray) -> float:
@@ -58,7 +58,7 @@ def test_mix_measures_speech_only_inside_speech_spans() -> None:
 
 def test_mix_scales_down_instead_of_clipping() -> None:
     """A loud mix is scaled as a whole, so the SNR survives and nothing clips."""
-    clip = Clip(_tone(level=0.95)[None, :], _RATE, [(0.0, 1.0)])
+    clip = Clip(_tone(level=0.95)[None, :], _RATE, [[(0.0, 1.0)]])
     background = _tone(hz=1000, level=0.95)
 
     mixed = ops.mix(clip, background, 0.0)
@@ -69,7 +69,7 @@ def test_mix_scales_down_instead_of_clipping() -> None:
 def test_mix_needs_speech_and_a_background_of_the_same_length() -> None:
     """Mistakes in the builder fail loudly instead of producing a wrong SNR."""
     with pytest.raises(ValueError, match="needs speech"):
-        ops.mix(Clip(_tone()[None, :], _RATE, []), _tone(), 0.0)
+        ops.mix(Clip(_tone()[None, :], _RATE, [[]]), _tone(), 0.0)
     with pytest.raises(ValueError, match="frames"):
         ops.mix(_speech(), _tone(seconds=0.5), 0.0)
     with pytest.raises(ValueError, match="silent"):
@@ -81,14 +81,14 @@ def test_pad_shifts_speech_by_what_is_added_in_front() -> None:
     padded = ops.pad(_speech(), ops.zeros(_RATE // 2), ops.zeros(_RATE))
 
     assert padded.frames == int(2.5 * _RATE)
-    assert padded.speech == [(0.5, 1.5)]
+    assert padded.speech == [[(0.5, 1.5)]]
 
 
 def test_generate_makes_a_clip_without_speech() -> None:
     """A generated clip has no speech spans: any transcript of it is a hallucination."""
     clip = ops.generate(ops.zeros(_RATE), _RATE)
 
-    assert clip.speech == [] and clip.frames == _RATE
+    assert clip.speech == [[]] and clip.frames == _RATE
 
 
 def test_excerpt_is_reproducible_and_loops_short_sources() -> None:
@@ -122,13 +122,13 @@ def test_resample_keeps_duration_and_speech() -> None:
     clip = ops.resample(_speech(), 8000)
 
     assert clip.sample_rate == 8000 and clip.frames == 8000
-    assert clip.speech == [(0.0, 1.0)]
+    assert clip.speech == [[(0.0, 1.0)]]
     assert _peak_hz(clip.samples[0], 8000) == pytest.approx(440, abs=2)
 
 
 def test_gain_changes_level_and_clips_at_full_scale() -> None:
     """-6 dB halves the amplitude; +20 dB clips instead of being scaled back."""
-    clip = Clip(_tone(level=0.5)[None, :], _RATE, [(0.0, 1.0)])
+    clip = Clip(_tone(level=0.5)[None, :], _RATE, [[(0.0, 1.0)]])
     quieter = ops.gain(clip, -6.0206)
     louder = ops.gain(clip, 20.0)
 
@@ -156,13 +156,13 @@ def test_unknown_codec_is_an_error() -> None:
 
 def test_join_plays_both_clips_and_shifts_the_second_speech() -> None:
     """The second clip's speech moves by the first clip plus the silence; the first stays."""
-    first = Clip(_tone(seconds=1.0)[None, :], _RATE, [(0.25, 0.75)])
-    second = Clip(_tone(seconds=0.5)[None, :], _RATE, [(0.0, 0.5)])
+    first = Clip(_tone(seconds=1.0)[None, :], _RATE, [[(0.25, 0.75)]])
+    second = Clip(_tone(seconds=0.5)[None, :], _RATE, [[(0.0, 0.5)]])
 
     joined = ops.join(first, ops.zeros(_RATE // 4), second)
 
     assert joined.seconds == 1.75
-    assert joined.speech == [(0.25, 0.75), (1.25, 1.75)]
+    assert joined.speech == [[(0.25, 0.75), (1.25, 1.75)]]
 
 
 def test_join_refuses_clips_of_different_rates() -> None:
@@ -180,13 +180,13 @@ def test_bounds_of_fixed_values_and_ranges() -> None:
 def _stereo(seconds: float = 1.0) -> Clip:
     """A stereo clip: 440 Hz on the left, 880 Hz on the right, speech throughout."""
     samples = np.stack([_tone(seconds, 440), _tone(seconds, 880)])
-    return Clip(samples, _RATE, [(0.0, seconds)])
+    return Clip(samples, _RATE, [[(0.0, seconds)]])
 
 
 def test_a_clip_must_be_channels_by_frames() -> None:
     """Forgetting the channel axis fails at once instead of mixing up frames and channels."""
     with pytest.raises(ValueError, match=r"\(channels, frames\)"):
-        Clip(_tone(), _RATE, [])
+        Clip(_tone(), _RATE, [[]])
 
 
 def test_stereo_keeps_its_channels_through_every_operation() -> None:
@@ -202,7 +202,7 @@ def test_stereo_keeps_its_channels_through_every_operation() -> None:
         (ops.codec(clip, "pcm_mulaw"), _RATE),
         (ops.codec(clip, "opus", 32000), _RATE),
     ]:
-        assert out.channels == 2 and out.speech == [(0.5, 1.5)]
+        assert out.channels == 2 and out.speech == [[(0.5, 1.5)]]
         speech = out.samples[:, rate // 2 :]
         assert _peak_hz(speech[0], rate) == pytest.approx(440, abs=2)
         assert _peak_hz(speech[1], rate) == pytest.approx(880, abs=2)
@@ -234,13 +234,13 @@ def test_generate_puts_the_fill_on_every_channel() -> None:
 
 def test_split_cuts_windows_and_makes_speech_local() -> None:
     """2.5 s in 1 s windows: three pieces, the last shorter; spans cut to each window."""
-    clip = Clip(_tone(2.5)[None, :], _RATE, [(0.5, 1.75)])
+    clip = Clip(_tone(2.5)[None, :], _RATE, [[(0.5, 1.75)]])
 
     pieces = ops.split(clip, 1.0)
 
     assert [piece.frames for piece in pieces] == [_RATE, _RATE, _RATE // 2]
     assert [piece.offset for piece in pieces] == [0.0, 1.0, 2.0]
-    assert [piece.speech for piece in pieces] == [[(0.5, 1.0)], [(0.0, 0.75)], []]
+    assert [piece.speech for piece in pieces] == [[[(0.5, 1.0)]], [[(0.0, 0.75)]], [[]]]
     assert np.array_equal(np.concatenate([p.samples for p in pieces], axis=1), clip.samples)
 
 
@@ -263,3 +263,89 @@ def test_split_refuses_a_window_that_never_advances() -> None:
     """An overlap as long as the window would cut the same piece forever."""
     with pytest.raises(ValueError, match="overlap < seconds"):
         ops.split(_speech(), 1.0, overlap=1.0)
+
+
+def _call() -> Clip:
+    """Two seconds of stereo: the left speaker talks first, the right one second, louder."""
+    samples = np.zeros((2, 2 * _RATE), dtype=np.float32)
+    samples[0, :_RATE] = _tone(level=0.05)
+    samples[1, _RATE:] = _tone(level=0.4)
+    return Clip(samples, _RATE, [[(0.0, 1.0)], [(1.0, 2.0)]])
+
+
+def test_clip_speech_is_one_list_or_one_per_channel() -> None:
+    """A stereo clip takes one whole-clip list or two; three lists fit nothing."""
+    samples = np.zeros((2, _RATE), dtype=np.float32)
+    assert not Clip(samples, _RATE, [[(0.0, 1.0)]]).per_channel
+    assert Clip(samples, _RATE, [[], [(0.0, 1.0)]]).per_channel
+    with pytest.raises(ValueError, match="one list or one per channel"):
+        Clip(samples, _RATE, [[], [], []])
+
+
+def test_mix_sets_the_snr_per_channel_against_its_own_speaker() -> None:
+    """The quiet and the loud side of a call both get 10 dB against their own speech."""
+    clip = _call()
+    background = ops.noise_floor(clip.frames, -20, np.random.default_rng(0))
+    added = ops.mix(clip, background, 10.0).samples - clip.samples
+    left = 20 * np.log10(_rms(clip.samples[0, :_RATE]) / _rms(added[0]))
+    right = 20 * np.log10(_rms(clip.samples[1, _RATE:]) / _rms(added[1]))
+    assert left == pytest.approx(10.0, abs=0.01)
+    assert right == pytest.approx(10.0, abs=0.01)
+
+
+def test_pad_and_split_keep_speech_per_channel() -> None:
+    """Shifting and cutting act on each channel's spans apart."""
+    padded = ops.pad(_call(), ops.zeros(_RATE // 2), ops.zeros(0))
+    assert padded.speech == [[(0.5, 1.5)], [(1.5, 2.5)]]
+    first, second = ops.split(padded, 1.25)
+    assert first.speech == [[(0.5, 1.25)], []]
+    assert second.speech == [[(0.0, 0.25)], [(0.25, 1.25)]]
+
+
+def test_join_spreads_a_whole_clip_truth_over_channels() -> None:
+    """Joining a per-channel clip with a whole-clip one keeps speech per channel."""
+    shared = Clip(np.zeros((2, _RATE), dtype=np.float32), _RATE, [[(0.0, 1.0)]])
+    joined = ops.join(_call(), ops.zeros(0), shared)
+    assert joined.speech == [[(0.0, 1.0), (2.0, 3.0)], [(1.0, 2.0), (2.0, 3.0)]]
+
+
+def test_union_is_speech_on_any_channel() -> None:
+    """Overlapping and touching spans of different channels become one."""
+    assert ops.union([[(0.0, 1.0), (3.0, 4.0)], [(0.5, 2.0), (4.0, 5.0)]]) == [
+        (0.0, 2.0),
+        (3.0, 5.0),
+    ]
+
+
+def test_lay_places_turns_on_their_channels() -> None:
+    """Each turn plays on its channel from its start; the other channel stays silent."""
+    turn = _speech(0.5)
+    laid = ops.lay([(0, 0.0, turn), (1, 0.25, turn)], 2, _RATE)
+    assert laid.samples.shape == (2, int(0.75 * _RATE))
+    assert laid.speech == [[(0.0, 0.5)], [(0.25, 0.75)]]
+    assert not laid.samples[0, int(0.5 * _RATE) :].any()
+    assert not laid.samples[1, : int(0.25 * _RATE)].any()
+
+
+def test_lay_needs_mono_turns() -> None:
+    """A stereo turn has no single channel to go on."""
+    stereo = Clip(np.zeros((2, _RATE), dtype=np.float32), _RATE, [[]])
+    with pytest.raises(ValueError, match="mono turns"):
+        ops.lay([(0, 0.0, stereo)], 2, _RATE)
+
+
+def test_bleed_leaks_each_channel_into_the_other_at_db() -> None:
+    """The right channel gets the left speaker 20 dB down, and the truth is unchanged."""
+    clip = _call()
+    bled = ops.bleed(clip, -20.0)
+    leaked = bled.samples[1, :_RATE] - clip.samples[1, :_RATE]
+    assert 20 * np.log10(_rms(leaked) / _rms(clip.samples[0, :_RATE])) == pytest.approx(
+        -20.0, abs=0.01
+    )
+    assert bled.speech == clip.speech
+
+
+def test_bleed_leaves_mono_alone() -> None:
+    """A mono clip has no other channel to leak from."""
+    clip = _speech()
+    assert ops.bleed(clip, -10.0) is clip

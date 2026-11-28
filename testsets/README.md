@@ -39,14 +39,14 @@ overwritten silently: pass `--force` to rebuild it.
 To build every shipped recipe at once, use the make target:
 
 ```bash
-make testsets                                     # t0-components and t0-long
+make testsets                                     # t0-components, t0-long and t0-stereo
 make testsets FORCE=1                             # rebuild sets that already exist
 make testsets RECIPES=my-recipe.yaml DATA=/data/paribus
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml` | Recipes to build, in order |
+| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml` | Recipes to build, in order |
 | `DATA` | `~/.cache/paribus` | Sets are written to `$(DATA)/testsets/<recipe name>` |
 | `FORCE` | empty | Any value passes `--force` |
 
@@ -293,12 +293,13 @@ phrases.
 
 | Op | Settings | What it does |
 |---|---|---|
-| `mix` | `background`, `snr_db` | Adds a background under the speech. The SNR is measured on the speech spans only, so padding does not skew it. |
+| `mix` | `background`, `snr_db` | Adds a background under the speech. The SNR is measured on the speech spans only, so padding does not skew it. With speech known per channel, each channel gets the SNR against its own speaker. |
 | `pad` | `before`, `after`, `fill`, `floor_dbfs` | Adds seconds before and after. `fill` is `zero` (digital silence), `floor` (white noise at `floor_dbfs`, default -60) or a background name. |
 | `generate` | `fill`, `seconds`, `floor_dbfs`, `sample_rate`, `channels` | Makes a clip with no speech. It must be the first op of a `speech: none` condition, which also needs `count`. The rate defaults to the recipe's, or 16000 under `native`; `channels` defaults to 1. |
 | `resample` | `rate` | Changes the sample rate, for example 8000 for narrowband telephony. |
 | `codec` | `name`, `bitrate` | Encodes and decodes with `pcm_mulaw`, `pcm_alaw` or `opus` (`bitrate` is for opus only), keeping the artifacts. |
 | `gain` | `db` | Changes the level. It clips at full scale, because clipping is a corruption worth testing too. |
+| `bleed` | `db` | Leaks every channel into the others at `db` (below 0) relative to their own level, like echo on a phone line. The truth stays each channel's own speaker. Mono clips pass through. |
 | `split` | `seconds`, `overlap` | Cuts the clip into windows, as a pipeline does before sending long audio to a model. The operations after it run on each piece (see below). |
 
 Any number can be a fixed value or a `[low, high]` range drawn per clip. Whatever was
@@ -315,9 +316,10 @@ channels: keep        # a stereo call stays stereo; or `mono` to average the cha
 
 Under `native`, only a `resample` operation changes a clip's rate, so where you put it is
 part of the experiment. Backgrounds are converted to the rate of the clip they go under.
-They are always mono and go on every channel the same way, and `mix` measures the SNR
-over all channels together. The speech truth is one list for the whole file, not one per
-channel.
+They are always mono and go on every channel the same way. A source file comes with one
+speech truth for the whole file, and `mix` measures the SNR over all its channels
+together. A `dialogue` (below) knows its truth per channel, and every operation keeps it
+that way.
 
 Common recipes:
 
@@ -401,6 +403,47 @@ by piece. Only the samples differ, near the cuts. `split` takes `{seconds: [20, 
 overlap: 1}` too: the window length is drawn once per clip, and windows overlap by
 `overlap` seconds.
 
+**A call in stereo.** Many call recorders put each side on its own channel. Then "is
+someone talking on the left?" and "on the right?" have different answers, and a VAD or
+ASR that runs per channel should be scored per channel. `dialogue` on a speech input
+builds such calls from mono phrases: two different speakers take turns, A, B, A, B, each
+on their own channel with digital silence while the other talks.
+
+```yaml
+  - source: {type: hf, name: librispeech_en_dialogue, ...}   # needs word timings or bounds
+    take: 30                                     # 30 calls
+    dialogue:
+      seconds: [30, 120]                         # target length per call
+      turn_gap: [-0.4, 1.0]                      # negative: B starts before A has finished
+      speaker_by: id_head                        # 1089-134686-0000 -> speaker 1089
+```
+
+`speaker_by` is `id_head` (the id up to the first `separator`, `-` by default) or a `meta`
+key that names the speaker. A negative gap is an interruption, but a turn never starts
+before the turn it interrupts, nor before its own speaker finished the previous one.
+A call shorter than the low end of `seconds` (a speaker ran out of phrases) is dropped.
+The phrases must be mono and share one rate, or the build stops; set `sample_rate` to a
+number and `channels: mono` to use mixed files. `dialogue` and `concat` do not go
+together.
+
+Every operation after that keeps the truth per channel: `pad`, `split` and `join` shift
+or cut each channel's spans, and `mix` sets the SNR of each side against its own speaker,
+so a quiet side gets as much noise relative to it as a loud one. `bleed` adds what real
+lines add, each side faintly audible on the other:
+
+```yaml
+conditions:
+  - name: clean
+  - {name: bleed, ops: [{bleed: [-30, -15]}]}                # drawn per call
+  - {name: telephone_bleed, ops: [{bleed: [-30, -15]}, {resample: 8000}, {codec: pcm_mulaw}]}
+```
+
+The leaked speech is not in the truth, because it is not that channel's speaker: a VAD
+that fires on it, or an ASR that transcribes it, is wrong for that side.
+
+Each call is written once, as one stereo file, with one record per channel (see
+[Read what you get](#5-read-what-you-get)).
+
 ### 4. Add your own logic
 
 When the built-in operations are not enough, you write an operation in your own file.
@@ -469,8 +512,17 @@ Your part of the contract:
   *channels*, and silently does the wrong thing. Use `clip.channels`, `clip.frames` and
   `clip.sample_rate` rather than the array's shape. A `Clip` with a one-dimensional array
   is refused.
-- **Keep `clip.speech` true.** If you shift or cut audio, shift or cut the spans too, the
-  way `pad` does. Dropping chunks leaves them as they are, because the speaker did talk there.
+- **Keep `clip.speech` true.** It is a list of `(start, end)` spans per channel, or a
+  single list that holds for the whole clip (a source file). Keep the shape you got. If you
+  shift or cut audio, shift or cut the spans of every channel too, the way `pad` does:
+
+  ```python
+  speech = [[(start + seconds, end + seconds) for start, end in spans] for spans in clip.speech]
+  ```
+
+  Dropping chunks leaves them as they are, because the speaker did talk there. Use
+  `clip.per_channel` to tell the two shapes apart, and `clip.has_speech` to ask whether
+  there is any speech at all.
 - **Backgrounds come from `ctx.fill(name, frames, floor_dbfs, sample_rate)`.** It returns
   mono `(frames,)` at the rate you ask for, usually `clip.sample_rate`. Put it on every
   channel with `samples + fill[None, :]`. Override `backgrounds()` so the recipe checks
@@ -536,6 +588,11 @@ What the fields mean:
 - Columns you asked for with `meta_columns` (`sex` here) are carried over, so you can
   slice by speaker, channel, or whatever your data has.
 - Clips without speech have no `reference` and an empty `speech_segments`.
+- A call with speech per channel (a `dialogue`) is one stereo file and one record per
+  channel: `<condition>/<source>/<id>/ch0` and `.../ch1`. Both point at the same `audio`,
+  and each has `channel`, its own `speech_segments`, and that speaker's `reference` and
+  `meta.speaker`. `group_id` is the call, so the two sides can be put back together.
+  paribus reads a record with `channel` as that channel of the file alone.
 - Pieces of a `split` also have `group_id` (the whole clip, `<condition>/<source>/<id>`),
   `offset` (seconds into it) and `meta.split_part`. Their `speech_segments` are local:
   add `offset` to get time in the whole clip. `reference` is still the whole phrase's,
@@ -567,5 +624,8 @@ What to do with it:
 - `recipes/t0-components.yaml`: the set used to choose the VAD, tagger, LID and local ASR.
   English and Russian speech, 13 conditions with speech and 4 without, about 1,500 clips.
 - `recipes/t0-long.yaml`: long LibriSpeech clips (30 s to 5 min) under 5 conditions.
+- `recipes/t0-stereo.yaml`: 30 two-speaker LibriSpeech calls (30 s to 2 min, with
+  interruptions), one speaker per channel, under 5 conditions: `clean`, `bleed`,
+  `noise_snr10`, `telephone` and `telephone_bleed`.
 
 Every revision in them is pinned to a commit sha, so they build the same sets anywhere.

@@ -13,6 +13,7 @@ existing clip.
 """
 
 import argparse
+import itertools
 import json
 import shutil
 import wave
@@ -29,11 +30,33 @@ from paribus.engine.audio import load_audio
 from paribus.engine.data import build_source
 from paribus.engine.types import MetaValue, SampleRecord
 from testsets import ops
-from testsets.ops import Clip, Samples
-from testsets.recipe import Background, Concat, Condition, Range, Recipe, SpeechInput, load_recipe
+from testsets.ops import Clip, Samples, Span
+from testsets.recipe import (
+    Background,
+    Concat,
+    Condition,
+    Dialogue,
+    Range,
+    Recipe,
+    SpeechInput,
+    load_recipe,
+)
 
 # Rate of clips made from nothing when the recipe keeps every file at its own rate.
 _DEFAULT_RATE = 16000
+
+
+@dataclass(frozen=True)
+class Voice:
+    """Who speaks on one channel of a dialogue, and what they say.
+
+    Attributes:
+        speaker: The speaker's name, as `Dialogue.speaker_by` found it.
+        reference: That speaker's gold transcripts in turn order, if the source has them.
+    """
+
+    speaker: str
+    reference: str | None
 
 
 @dataclass(frozen=True)
@@ -53,6 +76,7 @@ class Phrase:
             built record, so slice search can use the source's own columns.
         origin: The source file, when `clip` is that whole file unchanged (its own rate,
             all of it); a condition without operations then copies it byte for byte.
+        voices: For a dialogue, who speaks on each channel; empty otherwise.
     """
 
     key: str
@@ -63,6 +87,7 @@ class Phrase:
     truth: str
     meta: dict[str, MetaValue] = field(default_factory=dict)
     origin: Path | None = None
+    voices: tuple[Voice, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -177,9 +202,10 @@ def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
     }
     run = _Build(recipe, pools)
     records = [
-        _write_clip(partial, made)
+        record
         for condition in recipe.conditions
         for made in run.clips(condition, phrases)
+        for record in _write_clip(partial, made)
     ]
     _write_manifest(partial / "manifest.jsonl", records)
     _write_sources(partial / "sources.json", run)
@@ -203,8 +229,18 @@ def _load_phrases(recipe: Recipe) -> list[Phrase]:
             _check_joinable(candidates, number)
             packer = _Packer(speech.concat, np.random.default_rng([recipe.seed, number, 1]))
             candidates = packer.pack(candidates)
+        if speech.dialogue is not None:
+            _check_mono(candidates, number)
+            talks = _Dialogues(speech.dialogue, np.random.default_rng([recipe.seed, number, 2]))
+            candidates = talks.make(candidates)
         if len(candidates) < speech.take:
-            kind = "long clips" if speech.concat else "phrases within its duration filter"
+            kind = (
+                "long clips"
+                if speech.concat
+                else "dialogues"
+                if speech.dialogue
+                else "phrases within its duration filter"
+            )
             raise ValueError(
                 f"speech input {number} has {len(candidates)} {kind}, "
                 f"the recipe takes {speech.take}"
@@ -257,7 +293,7 @@ def _candidates(speech: SpeechInput, sample_rate: int | None, mono: bool) -> lis
         audio = load_audio(record, sample_rate)
         downmix = mono and audio.samples.shape[0] > 1
         samples = audio.mono()[None, :] if downmix else audio.samples
-        clip = Clip(samples, audio.sample_rate, list(spans or []))
+        clip = Clip(samples, audio.sample_rate, [list(spans or [])])
         # Unchanged means: the whole file at its own rate, with all its channels.
         unchanged = sample_rate is None and record.channel is None and not downmix
         if speech.duration is not None and not (
@@ -265,7 +301,7 @@ def _candidates(speech: SpeechInput, sample_rate: int | None, mono: bool) -> lis
         ):
             continue
         if spans is None:  # no ground truth from the source: the whole phrase is speech
-            clip = replace(clip, speech=[(0.0, clip.seconds)])
+            clip = replace(clip, speech=[[(0.0, clip.seconds)]])
         candidates.append(
             Phrase(
                 key=f"{source.name}/{record.id}",
@@ -370,6 +406,139 @@ class _Packer:
         )
 
 
+@dataclass
+class _Dialogues:
+    """Pairs speakers and lays their phrases out as two-channel dialogues.
+
+    Attributes:
+        dialogue: The input's `dialogue` settings.
+        rng: Generator for the pairing, lengths and turn gaps, separate from phrase
+            selection, so adding `dialogue` to one input does not change other inputs.
+    """
+
+    dialogue: Dialogue
+    rng: np.random.Generator
+
+    def make(self, phrases: list[Phrase]) -> list[Phrase]:
+        """Group phrases by speaker, pair speakers at random, and talk each pair out.
+
+        With an odd number of speakers, the one left over takes part in no dialogue.
+        """
+        speakers: dict[str, list[Phrase]] = {}
+        for phrase in phrases:
+            speakers.setdefault(self._speaker_of(phrase), []).append(phrase)
+        names = sorted(speakers)
+        order = [names[index] for index in self.rng.permutation(len(names))]
+        made: list[Phrase] = []
+        for first, second in zip(order[::2], order[1::2], strict=False):
+            pair = [sorted(speakers[name], key=lambda p: p.record_id) for name in (first, second)]
+            made.extend(self._talk((first, second), pair))
+        return made
+
+    def _talk(self, names: tuple[str, str], queues: list[list[Phrase]]) -> list[Phrase]:
+        """Alternate the two speakers' phrases into dialogues between the `seconds` bounds.
+
+        A dialogue is closed when it reaches its drawn target, or early when the next
+        turn would end past the high bound; the turn then opens the next dialogue. The
+        pair stops when the speaker whose turn it is has no phrases left.
+        """
+        low, high = ops.bounds(self.dialogue.seconds)
+        made: list[Phrase] = []
+        turns: list[tuple[int, float, Phrase]] = []
+        target = ops.draw(self.dialogue.seconds, self.rng)
+        channel, cursor = 0, [0, 0]
+        while cursor[channel] < len(queues[channel]):
+            phrase = queues[channel][cursor[channel]]
+            cursor[channel] += 1
+            start = self._next_start(turns, channel)
+            if turns and start + phrase.clip.seconds > high:
+                made += [self._finish(names, turns)] if _end(turns) >= low else []
+                turns, target, start = [], ops.draw(self.dialogue.seconds, self.rng), 0.0
+            turns.append((channel, start, phrase))
+            if _end(turns) >= target:
+                made.append(self._finish(names, turns))
+                turns, target = [], ops.draw(self.dialogue.seconds, self.rng)
+            channel = 1 - channel
+        if turns and _end(turns) >= low:
+            made.append(self._finish(names, turns))
+        return made
+
+    def _next_start(self, turns: list[tuple[int, float, Phrase]], channel: int) -> float:
+        """Start of the next turn on `channel`: a drawn gap after the last turn.
+
+        It never starts before the turn it follows, and never before the same speaker's
+        previous turn has ended: one person does not talk over themselves.
+        """
+        if not turns:
+            return 0.0
+        _, start, phrase = turns[-1]
+        after = max(start, start + phrase.clip.seconds + ops.draw(self.dialogue.turn_gap, self.rng))
+        own = [begin + p.clip.seconds for ch, begin, p in turns if ch == channel]
+        return max([after, *own])
+
+    def _finish(self, names: tuple[str, str], turns: list[tuple[int, float, Phrase]]) -> Phrase:
+        """Lay the turns out on two channels and describe the dialogue."""
+        first = turns[0][2]
+        clip = ops.lay([(ch, start, p.clip) for ch, start, p in turns], 2, first.clip.sample_rate)
+        voices = tuple(
+            Voice(
+                name,
+                " ".join(p.reference for ch, _, p in turns if ch == index and p.reference) or None,
+            )
+            for index, name in enumerate(names)
+        )
+        overlap = sum(
+            max(0.0, start + phrase.clip.seconds - later)
+            for (_, start, phrase), (_, later, _) in itertools.pairwise(turns)
+        )
+        source = first.key.split("/", 1)[0]
+        return Phrase(
+            key=f"{source}/dialogue-{names[0]}-{names[1]}-{first.record_id}",
+            record_id=first.record_id,
+            language=first.language,
+            reference=None,
+            clip=clip,
+            truth="alignment"
+            if all(p.truth == "alignment" for _, _, p in turns)
+            else "utterance_bounds",
+            meta={"dialogue_turns": len(turns), "dialogue_overlap": round(overlap, 3)},
+            voices=voices,
+        )
+
+    def _speaker_of(self, phrase: Phrase) -> str:
+        """The phrase's speaker: the head of its id, or a value from its metadata.
+
+        Raises:
+            ValueError: If naming speakers by a `meta` key the phrase does not have.
+        """
+        if self.dialogue.speaker_by == "id_head":
+            return phrase.record_id.split(self.dialogue.separator, 1)[0]
+        if self.dialogue.speaker_by not in phrase.meta:
+            raise ValueError(f"phrase {phrase.key} has no meta {self.dialogue.speaker_by!r}")
+        return str(phrase.meta[self.dialogue.speaker_by])
+
+
+def _end(turns: list[tuple[int, float, Phrase]]) -> float:
+    """When the last of the turns stops, in seconds from the start of the dialogue."""
+    return max(start + phrase.clip.seconds for _, start, phrase in turns)
+
+
+def _check_mono(phrases: list[Phrase], number: int) -> None:
+    """Require mono phrases at one rate for `dialogue`, which puts each on its own channel.
+
+    Raises:
+        ValueError: If a phrase has more than one channel, or the rates differ.
+    """
+    channels = {phrase.clip.channels for phrase in phrases}
+    rates = {phrase.clip.sample_rate for phrase in phrases}
+    if channels - {1} or len(rates) > 1:
+        raise ValueError(
+            f"speech input {number} builds dialogues, which need mono phrases at one rate "
+            f"(found channels {sorted(channels)}, rates {sorted(rates)}); set the recipe's "
+            "sample_rate to one rate and channels to mono"
+        )
+
+
 def _length(parts: list[tuple[float, Phrase]]) -> float:
     """Length in seconds of phrases joined with their silences."""
     return sum(gap + phrase.clip.seconds for gap, phrase in parts)
@@ -395,7 +564,7 @@ def _load_pool(background: Background, sample_rate: int | None) -> Pool:
         if background.licenses is not None and license_name not in background.licenses:
             continue
         audio = load_audio(record, sample_rate)
-        clip = Clip(audio.mono()[None, :], audio.sample_rate, [])
+        clip = Clip(audio.mono()[None, :], audio.sample_rate, [[]])
         clips.append((f"{source.name}/{record.id}", clip))
         licenses[license_name] += 1
     if not clips:
@@ -460,8 +629,14 @@ class _Build:
         return pieces
 
 
-def _write_clip(root: Path, made: _Made) -> SampleRecord:
-    """Write one clip as 16-bit wav and return its record, with the audio path relative."""
+def _write_clip(root: Path, made: _Made) -> list[SampleRecord]:
+    """Write one clip as 16-bit wav and return its records, with the audio path relative.
+
+    A clip whose speech is known per channel (a call with one speaker per channel) gives
+    one record per channel of the same file, grouped by the clip, each with its own
+    truth: that is how a pipeline that splits channels sends them to ASR. Any other clip
+    gives one record with the clip's single truth, as before.
+    """
     phrase, meta = made.phrase, made.meta
     name = phrase.key if phrase is not None else f"{made.number:04d}"
     group_id = offset = None
@@ -479,16 +654,44 @@ def _write_clip(root: Path, made: _Made) -> SampleRecord:
         _write_wav(root / relative, made.clip)
     if phrase is not None:
         meta = {**phrase.meta, **meta, "source_id": phrase.key, "speech_truth": phrase.truth}
-    return SampleRecord(
+    record = SampleRecord(
         id=f"{made.condition.name}/{name}",
         audio=relative,
         language=phrase.language if phrase else None,
         reference=phrase.reference if phrase else None,
-        speech_segments=[(round(start, 4), round(end, 4)) for start, end in made.clip.speech],
+        speech_segments=_rounded(made.clip.speech[0]) if not made.clip.per_channel else None,
         group_id=group_id,
         offset=offset,
         meta=meta,
     )
+    if not made.clip.per_channel:
+        return [record]
+    voices = phrase.voices if phrase is not None else ()
+    return [
+        record.model_copy(
+            update={
+                "id": f"{record.id}/ch{channel}",
+                "channel": channel,
+                "group_id": record.group_id or record.id,
+                "speech_segments": _rounded(spans),
+                **_voice_fields(record, voices, channel),
+            }
+        )
+        for channel, spans in enumerate(made.clip.speech)
+    ]
+
+
+def _voice_fields(record: SampleRecord, voices: tuple[Voice, ...], channel: int) -> dict[str, Any]:
+    """The reference and speaker of one channel's record, when the clip is a dialogue."""
+    if channel >= len(voices):
+        return {}
+    voice = voices[channel]
+    return {"reference": voice.reference, "meta": {**record.meta, "speaker": voice.speaker}}
+
+
+def _rounded(spans: list[Span]) -> list[Span]:
+    """Round span edges to 0.1 ms, which is below one frame at any common rate."""
+    return [(round(start, 4), round(end, 4)) for start, end in spans]
 
 
 def _write_wav(path: Path, clip: Clip) -> None:
