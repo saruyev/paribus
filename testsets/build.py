@@ -29,7 +29,7 @@ from paribus.engine.audio import load_audio
 from paribus.engine.data import build_source
 from paribus.engine.types import MetaValue, SampleRecord
 from testsets import ops
-from testsets.ops import Clip, Samples
+from testsets.ops import Clip, Samples, Span
 from testsets.recipe import Background, Concat, Condition, Range, Recipe, SpeechInput, load_recipe
 
 # Rate of clips made from nothing when the recipe keeps every file at its own rate.
@@ -177,9 +177,10 @@ def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
     }
     run = _Build(recipe, pools)
     records = [
-        _write_clip(partial, made)
+        record
         for condition in recipe.conditions
         for made in run.clips(condition, phrases)
+        for record in _write_clip(partial, made)
     ]
     _write_manifest(partial / "manifest.jsonl", records)
     _write_sources(partial / "sources.json", run)
@@ -257,7 +258,7 @@ def _candidates(speech: SpeechInput, sample_rate: int | None, mono: bool) -> lis
         audio = load_audio(record, sample_rate)
         downmix = mono and audio.samples.shape[0] > 1
         samples = audio.mono()[None, :] if downmix else audio.samples
-        clip = Clip(samples, audio.sample_rate, list(spans or []))
+        clip = Clip(samples, audio.sample_rate, [list(spans or [])])
         # Unchanged means: the whole file at its own rate, with all its channels.
         unchanged = sample_rate is None and record.channel is None and not downmix
         if speech.duration is not None and not (
@@ -265,7 +266,7 @@ def _candidates(speech: SpeechInput, sample_rate: int | None, mono: bool) -> lis
         ):
             continue
         if spans is None:  # no ground truth from the source: the whole phrase is speech
-            clip = replace(clip, speech=[(0.0, clip.seconds)])
+            clip = replace(clip, speech=[[(0.0, clip.seconds)]])
         candidates.append(
             Phrase(
                 key=f"{source.name}/{record.id}",
@@ -395,7 +396,7 @@ def _load_pool(background: Background, sample_rate: int | None) -> Pool:
         if background.licenses is not None and license_name not in background.licenses:
             continue
         audio = load_audio(record, sample_rate)
-        clip = Clip(audio.mono()[None, :], audio.sample_rate, [])
+        clip = Clip(audio.mono()[None, :], audio.sample_rate, [[]])
         clips.append((f"{source.name}/{record.id}", clip))
         licenses[license_name] += 1
     if not clips:
@@ -460,8 +461,14 @@ class _Build:
         return pieces
 
 
-def _write_clip(root: Path, made: _Made) -> SampleRecord:
-    """Write one clip as 16-bit wav and return its record, with the audio path relative."""
+def _write_clip(root: Path, made: _Made) -> list[SampleRecord]:
+    """Write one clip as 16-bit wav and return its records, with the audio path relative.
+
+    A clip whose speech is known per channel (a call with one speaker per channel) gives
+    one record per channel of the same file, grouped by the clip, each with its own
+    truth: that is how a pipeline that splits channels sends them to ASR. Any other clip
+    gives one record with the clip's single truth, as before.
+    """
     phrase, meta = made.phrase, made.meta
     name = phrase.key if phrase is not None else f"{made.number:04d}"
     group_id = offset = None
@@ -479,16 +486,34 @@ def _write_clip(root: Path, made: _Made) -> SampleRecord:
         _write_wav(root / relative, made.clip)
     if phrase is not None:
         meta = {**phrase.meta, **meta, "source_id": phrase.key, "speech_truth": phrase.truth}
-    return SampleRecord(
+    record = SampleRecord(
         id=f"{made.condition.name}/{name}",
         audio=relative,
         language=phrase.language if phrase else None,
         reference=phrase.reference if phrase else None,
-        speech_segments=[(round(start, 4), round(end, 4)) for start, end in made.clip.speech],
+        speech_segments=_rounded(made.clip.speech[0]) if not made.clip.per_channel else None,
         group_id=group_id,
         offset=offset,
         meta=meta,
     )
+    if not made.clip.per_channel:
+        return [record]
+    return [
+        record.model_copy(
+            update={
+                "id": f"{record.id}/ch{channel}",
+                "channel": channel,
+                "group_id": record.group_id or record.id,
+                "speech_segments": _rounded(spans),
+            }
+        )
+        for channel, spans in enumerate(made.clip.speech)
+    ]
+
+
+def _rounded(spans: list[Span]) -> list[Span]:
+    """Round span edges to 0.1 ms, which is below one frame at any common rate."""
+    return [(round(start, 4), round(end, 4)) for start, end in spans]
 
 
 def _write_wav(path: Path, clip: Clip) -> None:
