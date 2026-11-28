@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from paribus.engine.audio import Samples
+from paribus.engine.audio import AudioData
 from paribus.engine.features import vad as vad_module
 from paribus.engine.features.vad import (
     SileroConfig,
@@ -16,7 +16,9 @@ from paribus.engine.features.vad import (
     WebRtcConfig,
     build_vad,
     frames_to_spans,
+    per_channel,
     register_vad,
+    union,
 )
 
 
@@ -29,15 +31,13 @@ class _FixedConfig(VadConfig):
 class _FixedVad:
     """A fake VAD: speech from 0 to `config.end`, whatever the audio."""
 
-    sample_rate = 16000
-
     def __init__(self, config: _FixedConfig) -> None:
         """Keep the config."""
         self.config = config
 
-    def speech(self, samples: Samples) -> list[Span]:
-        """Return the one configured span."""
-        return [(0.0, self.config.end)]
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the one configured span on every channel."""
+        return [[(0.0, self.config.end)] for _ in audio.samples]
 
 
 @pytest.fixture(autouse=True)
@@ -53,7 +53,8 @@ def test_build_vad_validates_and_builds() -> None:
     """A registered type is built from its settings."""
     register_vad("fixed", _FixedConfig, _FixedVad)
     vad: Vad = build_vad({"type": "fixed", "end": 2.5})
-    assert vad.speech(np.zeros(16000, dtype=np.float32)) == [(0.0, 2.5)]
+    audio = AudioData(np.zeros((1, 16000), dtype=np.float32), 16000)
+    assert vad.speech(audio) == [[(0.0, 2.5)]]
 
 
 def test_register_vad_rejects_duplicates() -> None:
@@ -106,3 +107,27 @@ def test_webrtc_config_checks_ranges() -> None:
         WebRtcConfig(aggressiveness=4)
     with pytest.raises(ValidationError):
         WebRtcConfig(frame_ms=25)  # type: ignore[arg-type]
+
+
+def test_per_channel_runs_each_channel_on_a_resampled_copy() -> None:
+    """Two channels at 8 kHz: the detector sees each one at 16 kHz; the input is untouched."""
+    samples = np.zeros((2, 8000), dtype=np.float32)
+    samples[1] = 0.5
+    audio = AudioData(samples, 8000)
+    seen: list[int] = []
+
+    def detect(channel: np.ndarray) -> list[Span]:
+        """Record the channel length and call it speech if it is not silent."""
+        seen.append(len(channel))
+        return [(0.0, 1.0)] if np.abs(channel).max() > 0 else []
+
+    assert per_channel(audio, 16000, detect) == [[], [(0.0, 1.0)]]
+    assert seen == [16000, 16000]
+    assert audio.sample_rate == 8000
+    assert audio.samples.shape == (2, 8000)
+
+
+def test_union_joins_channels() -> None:
+    """Speech on any channel counts; overlapping and touching spans become one."""
+    assert union([[(0.0, 1.0), (3.0, 4.0)], [(0.5, 2.0), (4.0, 5.0)]]) == [(0.0, 2.0), (3.0, 5.0)]
+    assert union([[], []]) == []

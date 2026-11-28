@@ -11,15 +11,15 @@ from collections.abc import Sequence
 import numpy as np
 import webrtcvad
 
-from paribus.engine.audio import Samples
-from paribus.engine.features.vad import Span, WebRtcConfig, frames_to_spans
+from paribus.engine.audio import AudioData, Samples
+from paribus.engine.features.vad import Span, WebRtcConfig, frames_to_spans, per_channel
 
 # int16 full scale, for turning float audio in [-1, 1] into the PCM the detector reads.
 _INT16_MAX = 32767
 
 
 class WebRtcVad:
-    """The WebRTC VAD with the settings of one `WebRtcConfig`.
+    """The WebRTC VAD with the settings of one `WebRtcConfig`, run on each channel.
 
     Attributes:
         sample_rate: 16 kHz, one of the four rates the detector accepts.
@@ -32,8 +32,12 @@ class WebRtcVad:
         self._frame = self.sample_rate * config.frame_ms // 1000
         self._vad = webrtcvad.Vad(config.aggressiveness)
 
-    def speech(self, samples: Samples) -> list[Span]:
-        """Return the speech spans of mono 16 kHz audio; a last partial frame is skipped."""
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the speech spans of every channel, in seconds."""
+        return per_channel(audio, self.sample_rate, self._channel)
+
+    def _channel(self, samples: Samples) -> list[Span]:
+        """Return the speech spans of one 16 kHz channel; a last partial frame is skipped."""
         pcm = (np.clip(samples, -1.0, 1.0) * _INT16_MAX).astype("<i2")
         count = len(pcm) // self._frame
         flags = [

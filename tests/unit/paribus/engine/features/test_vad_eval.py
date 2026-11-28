@@ -104,3 +104,12 @@ def test_f1_is_zero_when_nothing_is_right() -> None:
         elapsed=0.0,
     )
     assert summarize([score]).f1 == 0.0
+
+
+def test_f1_is_zero_when_the_vad_finds_nothing() -> None:
+    """Nothing called speech on a clip with speech: precision is undefined, F1 is 0."""
+    truth = Truth(spans=[(0.0, 1.0)], kind="alignment", duration=2.0)
+    summary = summarize([score_clip(truth, [], elapsed=0.0, scoring=_BARE)])
+    assert summary.precision is None
+    assert summary.recall == 0.0
+    assert summary.f1 == 0.0

@@ -13,12 +13,14 @@ pinned to one CPU thread by the package, so its speed is single-thread speed.
 import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
 
-from paribus.engine.audio import Samples
-from paribus.engine.features.vad import SileroConfig, Span, frames_to_spans
+from paribus.engine.audio import AudioData, Samples
+from paribus.engine.features.vad import SileroConfig, Span, frames_to_spans, per_channel
 
 
 class SileroVad:
     """Silero VAD v6 (ONNX model) with the settings of one `SileroConfig`.
+
+    The model is run at 16 kHz on each channel; other rates are resampled on a copy.
 
     Attributes:
         sample_rate: 16 kHz, the rate the model is run at here.
@@ -31,8 +33,12 @@ class SileroVad:
         self._config = config
         self._model = load_silero_vad(onnx=True)
 
-    def speech(self, samples: Samples) -> list[Span]:
-        """Return the speech spans of mono 16 kHz audio, in seconds."""
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the speech spans of every channel, in seconds."""
+        return per_channel(audio, self.sample_rate, self._channel)
+
+    def _channel(self, samples: Samples) -> list[Span]:
+        """Return the speech spans of one 16 kHz channel."""
         stamps = get_speech_timestamps(
             torch.from_numpy(samples),
             self._model,

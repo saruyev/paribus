@@ -47,6 +47,17 @@ class AudioData:
         """
         return float(self.samples.shape[1] / self.sample_rate)
 
+    def resampled(self, sample_rate: int) -> "AudioData":
+        """Return a copy at `sample_rate`, every channel kept; self when already there.
+
+        The original is never changed, so a component that needs its own rate (a VAD
+        model at 16 kHz) works on its copy while the rest of the pipeline keeps the audio
+        exactly as it came.
+        """
+        if sample_rate == self.sample_rate:
+            return self
+        return AudioData(_resample(self.samples, self.sample_rate, sample_rate), sample_rate)
+
     def mono(self) -> Samples:
         """Return the channels averaged into one, shaped (frames,).
 

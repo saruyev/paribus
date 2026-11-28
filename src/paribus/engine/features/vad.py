@@ -13,7 +13,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from paribus.engine.audio import Samples
+from paribus.engine.audio import AudioData, Samples
 
 # A speech span in seconds from the start of the audio: (start, end), start <= end.
 type Span = tuple[float, float]
@@ -22,19 +22,18 @@ type Span = tuple[float, float]
 class Vad(Protocol):
     """A voice activity detector, as the rest of paribus sees it.
 
-    Attributes:
-        sample_rate: The rate `speech` expects. The caller resamples, so a model that
-            needs 16 kHz never receives 44.1 kHz audio by mistake.
+    A VAD takes audio exactly as the pipeline has it, at its own rate and with all its
+    channels, and gives it back untouched. If its model needs another rate, it resamples
+    its own copy (see `per_channel`); the cost of that is part of the VAD's cost.
+    Channels are never mixed: averaging the two sides of a call mixes two speakers, and
+    can cancel signals out.
     """
 
-    sample_rate: int
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the speech spans of every channel, in channel order.
 
-    def speech(self, samples: Samples) -> list[Span]:
-        """Return the speech spans of mono audio at `sample_rate`, sorted, not overlapping.
-
-        Args:
-            samples: float32 in [-1, 1], shaped (frames,). Mono is the caller's choice
-                (see `AudioData.mono`), since mixing two channels can mix two speakers.
+        Each channel's spans are in seconds from the start of the audio, sorted and not
+        overlapping. Mono audio gives a list with one entry.
         """
         ...
 
@@ -96,6 +95,30 @@ def frames_to_spans(pairs: Iterable[tuple[int, int]], sample_rate: int) -> list[
     would cost a 10 ms metric up to 50 ms on each edge).
     """
     return [(start / sample_rate, end / sample_rate) for start, end in pairs]
+
+
+def per_channel(
+    audio: AudioData, sample_rate: int, detect: Callable[[Samples], list[Span]]
+) -> list[list[Span]]:
+    """Run a one-channel detector on every channel of a copy of `audio` at `sample_rate`.
+
+    This is the usual body of `Vad.speech`: `detect` gets one channel, shaped (frames,),
+    at the rate its model needs, and returns spans in seconds. `audio` itself is not
+    changed.
+    """
+    copy = audio.resampled(sample_rate)
+    return [detect(channel) for channel in copy.samples]
+
+
+def union(channels: Iterable[Iterable[Span]]) -> list[Span]:
+    """Return where any channel has speech, as sorted spans that do not overlap."""
+    merged: list[Span] = []
+    for start, end in sorted(span for spans in channels for span in spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 # VAD types by the `type` key of their config: the config class that validates the

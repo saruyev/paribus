@@ -217,7 +217,14 @@ def _mean(values: Sequence[float]) -> float | None:
 
 
 def _f1(precision: float | None, recall: float | None) -> float | None:
-    """Return the harmonic mean of precision and recall, None if either is missing."""
+    """Return the harmonic mean of precision and recall.
+
+    A VAD that finds none of the speech scores 0 even though its precision is undefined
+    (it called nothing speech): an empty cell there would read as "no basis" when it is
+    a complete miss. Without recall (no speech in the group) there is no F1.
+    """
+    if recall == 0:
+        return 0.0
     if precision is None or recall is None:
         return None
     return _share(2 * precision * recall, precision + recall) or 0.0

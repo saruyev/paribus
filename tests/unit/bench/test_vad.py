@@ -12,9 +12,10 @@ import pytest
 from pydantic import ValidationError
 
 from bench import vad as bench
-from paribus.engine.audio import Samples
+from paribus.engine.audio import AudioData
 from paribus.engine.features import vad as vad_module
 from paribus.engine.features.vad import Span, VadConfig, register_vad
+from paribus.engine.features.vad_eval import Scoring
 
 
 class _HalfConfig(VadConfig):
@@ -22,16 +23,14 @@ class _HalfConfig(VadConfig):
 
 
 class _HalfVad:
-    """A fake VAD: speech over the first half of the samples it is given."""
-
-    sample_rate = 16000
+    """A fake VAD: speech over the first half of the audio, on every channel."""
 
     def __init__(self, config: _HalfConfig) -> None:
         """Ignore the config; the fake has no settings."""
 
-    def speech(self, samples: Samples) -> list[Span]:
-        """Return the first half of the clip."""
-        return [(0.0, len(samples) / 2 / self.sample_rate)]
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the first half of the clip on every channel."""
+        return [[(0.0, audio.duration / 2)] for _ in audio.samples]
 
 
 @pytest.fixture(autouse=True)
@@ -44,13 +43,13 @@ def _fake_vad() -> Iterator[None]:
     vad_module._VAD_TYPES.update(saved)
 
 
-def _wav(path: Path, seconds: float) -> None:
-    """Write a silent 16 kHz mono wav file."""
+def _wav(path: Path, seconds: float, rate: int = 16000, channels: int = 1) -> None:
+    """Write a silent wav file."""
     with wave.open(str(path), "wb") as handle:
-        handle.setnchannels(1)
+        handle.setnchannels(channels)
         handle.setsampwidth(2)
-        handle.setframerate(16000)
-        handle.writeframes(np.zeros(int(seconds * 16000), dtype="<i2").tobytes())
+        handle.setframerate(rate)
+        handle.writeframes(np.zeros(int(seconds * rate) * channels, dtype="<i2").tobytes())
 
 
 def _test_set(root: Path) -> Path:
@@ -97,7 +96,7 @@ def test_run_writes_clips_summary_and_run(tmp_path: Path, monkeypatch: pytest.Mo
         ("two", "a"),
         ("two", "b"),
     ]
-    assert lines[0]["speech"] == [[0.0, 1.0]]
+    assert lines[0]["speech"] == [[[0.0, 1.0]]]  # one channel, one span
 
     rows = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
     keys = [(row["set"], row["condition"], row["vad"]) for row in rows]
@@ -136,3 +135,19 @@ def test_grid_plugins_are_imported(tmp_path: Path) -> None:
     missing = _grid(tmp_path / "missing.yaml", "plugins: [no_such_plugin]\nvads: [{type: half}]\n")
     with pytest.raises(ImportError, match="no_such_plugin"):
         bench.load_grid(missing)
+
+
+def test_vads_get_the_audio_as_it_is(tmp_path: Path) -> None:
+    """A stereo 8 kHz file reaches the VAD at 8 kHz with both channels; any is scored."""
+    root = tmp_path / "calls"
+    root.mkdir()
+    _wav(root / "call.wav", 2.0, rate=8000, channels=2)
+    row = {"id": "call", "audio": "call.wav", "speech_segments": [[0.0, 1.0]]}
+    (root / "manifest.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    run = bench._Run({"half": _HalfVad(_HalfConfig(type="half"))}, Scoring(collar_ms=0))
+    with (tmp_path / "clips.jsonl").open("w", encoding="utf-8") as out:
+        for record in bench.iter_records(root / "manifest.jsonl", run):
+            bench.run_clip("calls", record, run, out)
+    line = json.loads((tmp_path / "clips.jsonl").read_text())
+    assert line["speech"] == [[[0.0, 1.0]], [[0.0, 1.0]]]  # one list per channel
+    assert line["tp"] == 100  # the union of the channels, 1 s of 10 ms frames

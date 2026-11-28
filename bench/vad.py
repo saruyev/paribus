@@ -2,8 +2,11 @@
 
 Usage: `python -m bench.vad --manifest M [--manifest M ...] --grid GRID --out DIR`
 
-Every clip is decoded once, at 16 kHz mono, and every VAD of the grid runs on the same
-samples; only `speech()` is timed, not model loading. The run writes three files:
+Every clip is decoded once, at its own rate and with all its channels, and every VAD of
+the grid gets that same audio, the way a pipeline would hand it over. A VAD whose model
+needs another rate resamples its own copy, so that cost is in its timing; loading the
+model is not. Channels are scored together for now, as "speech on any channel", since
+test sets have one truth per file. The run writes three files:
 `clips.jsonl` (one line per clip and VAD, with the predicted spans, so scores can be
 recomputed with other settings without running the models again), `summary.csv` (one
 row per set, condition and VAD, plus `all` per set and VAD) and `run.json` (what was
@@ -29,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from paribus.engine.audio import load_audio
 from paribus.engine.data import build_source
-from paribus.engine.features.vad import Span, Vad, VadConfig, build_vad
+from paribus.engine.features.vad import Span, Vad, VadConfig, build_vad, union
 from paribus.engine.features.vad_eval import (
     ClipScore,
     Scoring,
@@ -40,8 +43,6 @@ from paribus.engine.features.vad_eval import (
 )
 from paribus.engine.types import SampleRecord
 
-# Every VAD here runs at 16 kHz, so clips are decoded once at that rate.
-_RATE = 16000
 # A dotted Python module name, as `plugins` lists them.
 _MODULE = r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
 # Packages whose versions decide the results, recorded in run.json.
@@ -142,15 +143,15 @@ def iter_records(manifest: Path, run: _Run) -> Iterator[SampleRecord]:
 
 def run_clip(set_name: str, record: SampleRecord, run: _Run, out: Any) -> None:
     """Decode one record once, run every VAD on it, and write a `clips.jsonl` line per VAD."""
-    audio = load_audio(record, _RATE)
+    audio = load_audio(record)
     clip = _clip(set_name, record, audio.duration)
-    samples = audio.mono()
     for label, vad in run.vads.items():
         started = time.perf_counter()
-        spans = vad.speech(samples)
-        score = score_clip(clip.truth, spans, time.perf_counter() - started, run.scoring)
+        channels = vad.speech(audio)
+        elapsed = time.perf_counter() - started
+        score = score_clip(clip.truth, union(channels), elapsed, run.scoring)
         run.scores.append((clip, label, score))
-        out.write(json.dumps(_clip_line(clip, label, spans, score)) + "\n")
+        out.write(json.dumps(_clip_line(clip, label, channels, score)) + "\n")
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:
@@ -234,14 +235,16 @@ def _clip(set_name: str, record: SampleRecord, duration: float) -> Clip:
     return Clip(set_name, record.id, str(record.meta.get("condition", "")), truth)
 
 
-def _clip_line(clip: Clip, label: str, spans: list[Span], score: ClipScore) -> dict[str, Any]:
-    """Return one `clips.jsonl` line: the clip, the VAD, its spans and its score."""
+def _clip_line(
+    clip: Clip, label: str, channels: list[list[Span]], score: ClipScore
+) -> dict[str, Any]:
+    """Return one `clips.jsonl` line: the clip, the VAD, its spans per channel, its score."""
     return {
         "set": clip.set_name,
         "id": clip.record_id,
         "condition": clip.condition,
         "vad": label,
-        "speech": spans,
+        "speech": channels,
         **asdict(score),
     }
 

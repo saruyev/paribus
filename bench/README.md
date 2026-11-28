@@ -44,8 +44,9 @@ hold everything; see [Read what you get](#5-read-what-you-get).
 ## How it works
 
 ```
-manifests ──► each record: decode once at 16 kHz mono ──► every VAD of the grid ──► score ──► files
-              (skip records with no speech_segments)       (only speech() is timed)   (10 ms frames)
+manifests ──► each record: decode once, as it is ──► every VAD of the grid ──► score ──► files
+              (own rate, all channels; skip          (only speech() is timed)   (10 ms frames)
+               records with no speech_segments)
 ```
 
 | File | Role |
@@ -102,11 +103,20 @@ noise floor, digital silence. On those clips recall means nothing. Instead you g
 precision and false alarms: speech found in pure music is wrong, and it is the error
 that makes an ASR hallucinate.
 
-### Timing
+### Rate, channels and timing
 
-Every clip is decoded once, and every VAD in the grid gets the same samples. Only the
-`speech()` call is timed, so the RTF (VAD seconds per second of audio) does not include
-decoding or loading the model. Silero runs on one CPU thread: its package pins
+Every clip is decoded once, at its own sample rate and with all its channels, and every
+VAD in the grid gets that same audio, the way your pipeline would hand it over. Nothing
+upstream resamples or mixes it. A VAD whose model needs another rate (both built-ins run
+their model at 16 kHz) resamples its own copy; the audio itself stays as it came, for
+whatever runs after the VAD.
+
+Channels are never mixed: averaging the two sides of a call mixes two speakers. A VAD
+returns spans for each channel. Test sets carry one truth per file, so the score compares
+"speech on any channel" with it; the per-channel spans are kept in `clips.jsonl`.
+
+Only the `speech()` call is timed, so the RTF (VAD seconds per second of audio) includes
+the VAD's own resampling but not decoding or loading the model. Silero runs on one CPU thread: its package pins
 onnxruntime to one thread, which keeps the comparison with WebRTC fair.
 
 ## Making it yours
@@ -136,8 +146,8 @@ from word timestamps you trust), write a manifest for it:
 - Add `"speech_truth": "utterance_bounds"` to records whose spans only mark where talking
   starts and ends, not every pause.
 - Audio paths are relative to the manifest. Any format paribus decodes works (wav, flac,
-  mp3, ogg, opus, m4a, webm), at any rate and channel count: the runner resamples to 16 kHz
-  and averages channels to mono.
+  mp3, ogg, opus, m4a, webm), at any rate and channel count. The VADs get the audio as it
+  is, and each channel is scored separately before the channels are combined.
 
 Every manifest field is described on `SampleRecord` in `src/paribus/engine/types.py`.
 
@@ -191,10 +201,10 @@ loads, before any model is built.
 Your production VAD, a vendor's, or an idea of your own goes in your own file. You import
 only from `paribus.engine.features.vad`, and you do not touch its modules.
 
-A VAD is any object with a `sample_rate` attribute and a `speech(samples)` method that
-takes mono float32 audio at that rate and returns sorted `(start, end)` spans in seconds.
-Its settings are a subclass of `VadConfig`. Here is a plain energy gate, in
-`my_vads.py` next to your grid:
+A VAD is any object with a `speech(audio)` method. It takes an `AudioData` exactly as
+the pipeline has it (any rate, any number of channels) and returns one list of sorted
+`(start, end)` spans in seconds per channel. Its settings are a subclass of `VadConfig`.
+Here is a plain energy gate, in `my_vads.py` next to your grid:
 
 ```python
 """My own VADs for bench grids."""
@@ -204,7 +214,14 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
-from paribus.engine.features.vad import Span, VadConfig, frames_to_spans, register_vad
+from paribus.engine.audio import AudioData
+from paribus.engine.features.vad import (
+    Span,
+    VadConfig,
+    frames_to_spans,
+    per_channel,
+    register_vad,
+)
 
 
 class EnergyConfig(VadConfig):
@@ -225,8 +242,12 @@ class EnergyVad:
         self._frame = self.sample_rate * config.frame_ms // 1000
         self._level = 10 ** (config.threshold_dbfs / 20)
 
-    def speech(self, samples: np.ndarray) -> list[Span]:
-        """Return runs of loud frames as spans in seconds."""
+    def speech(self, audio: AudioData) -> list[list[Span]]:
+        """Return the loud runs of every channel, on a 16 kHz copy of the audio."""
+        return per_channel(audio, self.sample_rate, self._channel)
+
+    def _channel(self, samples: np.ndarray) -> list[Span]:
+        """Return runs of loud frames of one channel as spans in seconds."""
         count = len(samples) // self._frame
         frames = samples[: count * self._frame].reshape(count, self._frame)
         loud = np.sqrt(np.mean(frames**2, axis=1)) > self._level
@@ -252,10 +273,14 @@ Your part of the contract:
 
 - **Settings are pydantic fields** with bounds, so a bad grid fails at load time.
   `type` is a `Literal` with your type's name and a default, the way the built-ins do it.
-- **`speech()` gets mono float32 in [-1, 1], shaped `(frames,)`.** It returns spans in
-  seconds from the start of the clip, sorted and not overlapping. If your model reports
-  frame or sample positions, convert them with `frames_to_spans(pairs, sample_rate)`,
-  which does not round.
+- **`speech()` gets the audio as it is** and must not change it. `audio.samples` is
+  float32 in [-1, 1], shaped (channels, frames), at `audio.sample_rate`. Return one list
+  of spans per channel, in seconds from the start, sorted and not overlapping; mono audio
+  gives a list with one entry.
+- **Never mix channels.** Use `per_channel(audio, rate, detect)`: it resamples a copy to
+  the rate your model needs (once, every channel kept) and calls `detect` with one
+  channel at a time, shaped `(frames,)`. If your model reports frame or sample positions,
+  convert them with `frames_to_spans(pairs, sample_rate)`, which does not round.
 - **Load heavy things in `__init__`,** not in `speech()`: the timer runs around
   `speech()`, and a model loaded there would count against your RTF on every clip.
 - **Import heavy libraries lazily** if you want the grid to load without them. The
@@ -268,9 +293,6 @@ A plugin is found on `sys.path` or in the grid's folder. A type that is already
 registered (`silero`, or another plugin's) is an error, so a plugin cannot silently
 replace a VAD. A plugin is ordinary Python and runs when the grid loads, so only use
 grids whose plugins you trust.
-
-Note: the runner decodes every clip once at 16 kHz, so for now every VAD must have
-`sample_rate = 16000`.
 
 ### 5. Read what you get
 
@@ -309,7 +331,7 @@ How to read it for a VAD in front of an ASR:
   settings, on the conditions that look like your traffic.
 
 **`clips.jsonl`**: one line per clip and VAD, with the set, record id, condition, VAD
-label, the predicted `speech` spans and the clip's frame counts (`tp`, `fp`, `fn`, `tn`),
+label, the predicted `speech` spans (a list per channel) and the clip's frame counts (`tp`, `fp`, `fn`, `tn`),
 speech ratios, duration and elapsed time. Because the predicted spans are stored, you can
 score them again with other settings (another collar, or truth with `min_gap_ms: 0`)
 using `score_clip` and `summarize` from `vad_eval`, without running any model again. It
