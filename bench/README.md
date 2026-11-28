@@ -34,9 +34,25 @@ python -m bench.vad \
   --out ~/.cache/paribus/bench/vad-t0
 ```
 
-Run it from the repository root, like `testsets`. `--manifest` repeats: each manifest is one test set, named after its folder, and results
-are reported per set. The grid says which VAD configs to compare. On a laptop CPU the
-T0 grid (6 configs over 6.3 hours of audio) takes about 4 minutes.
+Run it from the repository root, like `testsets`. `--manifest` repeats: each manifest
+is one test set, named after its folder, and results are reported per set. The grid says
+which VAD configs to compare. On a laptop CPU the T0 grid (6 configs over 6.3 hours of
+audio) takes about 4 minutes.
+
+The same run is a make target. Its variables pick other sets, another grid or another
+data folder; results go to `$(DATA)/bench/<grid name>`:
+
+```bash
+make bench-vad                                    # the run above
+make bench-vad SETS=t0-long GRID=my-grid.yaml     # your grid on one set
+make bench-vad DATA=/data/paribus                 # sets and results in another folder
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SETS` | `t0-components t0-long` | Folders under `$(DATA)/testsets`, one `--manifest` each |
+| `GRID` | `bench/grids/vad-t0.yaml` | The grid file |
+| `DATA` | `~/.cache/paribus` | Where test sets are read from and results written to |
 
 The console shows the headline numbers per set, condition and VAD. The files in `--out`
 hold everything; see [Read what you get](#5-read-what-you-get).

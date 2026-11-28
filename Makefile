@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -17,6 +17,23 @@ test:
 
 test-integration:
 	uv run pytest tests/integration
+
+# Built test sets and benchmark results live outside the repo; override on the command line,
+# e.g. `make testsets FORCE=1` to rebuild, or `make bench-vad GRID=my-grid.yaml`.
+DATA ?= $(HOME)/.cache/paribus
+RECIPES ?= testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml
+SETS ?= t0-components t0-long
+GRID ?= bench/grids/vad-t0.yaml
+FORCE ?=
+
+testsets:
+	for recipe in $(RECIPES); do \
+		uv run python -m testsets.build $$recipe --out $(DATA)/testsets $(if $(FORCE),--force) || exit 1; \
+	done
+
+bench-vad:
+	uv run python -m bench.vad $(foreach set,$(SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
+		--grid $(GRID) --out $(DATA)/bench/$(basename $(notdir $(GRID)))
 
 demo:
 	uv run paribus demo

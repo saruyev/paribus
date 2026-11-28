@@ -36,6 +36,20 @@ A recipe is a YAML file that says which speech to take, what to mix it with, and
 damage it. The rest of this page explains how to write one. An existing set is never
 overwritten silently: pass `--force` to rebuild it.
 
+To build every shipped recipe at once, use the make target:
+
+```bash
+make testsets                                     # t0-components and t0-long
+make testsets FORCE=1                             # rebuild sets that already exist
+make testsets RECIPES=my-recipe.yaml DATA=/data/paribus
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml` | Recipes to build, in order |
+| `DATA` | `~/.cache/paribus` | Sets are written to `$(DATA)/testsets/<recipe name>` |
+| `FORCE` | empty | Any value passes `--force` |
+
 ## How it works
 
 ```
