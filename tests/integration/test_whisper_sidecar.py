@@ -13,7 +13,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+
+from paribus.engine.audio import AudioData
+from paribus.engine.features.asr import build_asr
 
 pytestmark = pytest.mark.integration
 
@@ -130,6 +134,26 @@ def test_bad_requests_are_answered_and_the_sidecar_lives_on(sidecar: _Sidecar) -
     assert sidecar.receive() == {"ok": False, "error": "unknown op 'dance'"}
     sidecar.send({"op": "hello", "protocol": 1})
     assert sidecar.receive()["ok"] is True
+
+
+def test_the_sidecar_asr_type_transcribes_through_it(sidecar_binary: Path, tmp_path: Path) -> None:
+    """paribus' `sidecar` type end to end on the C++ sidecar: hello, run, close."""
+    raw = {
+        "type": "sidecar",
+        "command": [str(sidecar_binary), "--model", "model.bin"],
+        "options": {"strategy": "beam"},
+        "log": str(tmp_path / "sidecar.log"),
+    }
+    asr = build_asr(raw)
+    audio = AudioData(samples=np.zeros((2, 8000), dtype=np.float32), sample_rate=8000)
+    transcripts = asr.transcribe(audio, "zh")
+    settings, runtime = asr.settings(), asr.runtime()
+    asr.close()
+
+    assert [t.text for t in transcripts] == ["你好", "你好"]  # one per channel
+    assert transcripts[0].signals["engine_ms"] >= 0
+    assert (settings["strategy"], settings["language"]) == ("beam", "zh")
+    assert runtime["engine"] == "whisper.cpp" and runtime["build_flags"] == "STUB=ON"
 
 
 def test_a_model_that_does_not_load_exits_with_an_error(sidecar_binary: Path) -> None:

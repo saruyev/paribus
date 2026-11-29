@@ -68,4 +68,4 @@ jobs:
         run: git clone --depth 1 --branch "$WHISPER_CPP_TAG" https://github.com/ggml-org/whisper.cpp "$RUNNER_TEMP/whisper.cpp"
 
       - name: Test
-        run: WHISPER_CPP_DIR="$RUNNER_TEMP/whisper.cpp" uv run --frozen --only-group dev pytest tests/integration/test_whisper_sidecar.py
+        run: WHISPER_CPP_DIR="$RUNNER_TEMP/whisper.cpp" uv run --frozen pytest tests/integration/test_whisper_sidecar.py
