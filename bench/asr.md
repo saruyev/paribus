@@ -149,6 +149,7 @@ models:
 | `faster-whisper` | `faster-whisper` | CTranslate2: `beam_size`, `temperature`, thresholds, `vad_filter`, `compute_type`, `device` |
 | `whisper-transformers` | `whisper-transformers` | Hugging Face transformers: `long_form` (`sequential` / `chunked`), `num_beams`, `dtype`, `device` |
 | `transformers-asr` | `transformers-asr` | any other ASR model transformers carries: `chunk_length_s`, `timestamps`, `prompt`, `dtype`, `device`; see below |
+| `openai-http` | none | any server with OpenAI's `/v1/audio/transcriptions` (vLLM, speaches, whisper.cpp server, yours); see below |
 | `sidecar` | none | any engine in its own process, see below |
 
 `threads` is one by default, so speeds compare fairly; raise it for every model you
@@ -236,6 +237,33 @@ register_family(
     ),
 )
 ```
+
+### A model behind a server: `openai-http`
+
+Models served the way you deploy them, by vLLM (Voxtral, Whisper and others), speaches,
+whisper.cpp's server or your own service, are measured through OpenAI's transcription
+API. Start the server yourself, then list it:
+
+```yaml
+models:
+  - type: openai-http
+    name: vllm-voxtral-mini
+    base_url: http://localhost:8000/v1
+    model: mistralai/Voxtral-Mini-3B-2507
+    languages: [en, es, fr, pt, hi, de, nl, it]
+    options: {temperature: 0.0}
+```
+
+Each channel is one request, a 16-bit WAV at the audio's own rate; the server resamples.
+`language` is sent in the forced modes and left out in `auto`. `response_format:
+verbose_json` (the default) gives the language and timed segments with whatever signals
+the server returns (`avg_logprob`, `no_speech_prob`...); `json` gives the text alone.
+`options` are further form fields, by the server's names. The time measured is the round
+trip, server and network included.
+
+A server that wants a key reads it from the variable `api_key_env` names
+(`api_key_env: MY_SERVER_KEY`); the key never goes in the grid or the results.
+`runtime()` names the host and the version the server gives at `/version`, if it does.
 
 ### whisper.cpp
 

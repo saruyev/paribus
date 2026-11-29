@@ -154,6 +154,7 @@ def build_asr(raw: Mapping[str, Any]) -> Asr:
 # them imports its framework until a model is built.
 from paribus.engine.features import (  # noqa: E402, F401
     faster_whisper_asr,
+    openai_http_asr,
     sidecar_asr,
     transformers_asr,
     whisper_transformers_asr,
