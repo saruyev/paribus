@@ -280,11 +280,14 @@ class SidecarAsr:
                 f"asked for request {request_id}, got an answer to {answer.get('id')}"
             )
         self._applied = dict(answer.get("params", {}))
-        return transcript_from(answer)
+        return transcript_from(answer, config.language_codes)
 
 
-def transcript_from(answer: dict[str, Any]) -> Transcript:
+def transcript_from(answer: dict[str, Any], language_codes: dict[str, str]) -> Transcript:
     """A `run` answer as a transcript: its segments with their signals, and the timing.
+
+    The engine's language code is mapped back to ISO 639-1 through `language_codes`;
+    a code that has no ISO form (whisper.cpp's `haw`) leaves the language None.
 
     Segments keep `no_speech_prob` when the engine gives it, and get `avg_logprob`, the
     mean log probability of their text tokens, when it gives tokens. The transcript's
@@ -308,8 +311,17 @@ def transcript_from(answer: dict[str, Any]) -> Transcript:
     timing: dict[str, float] = {
         key: float(answer[key]) for key in ("engine_ms", "state_ms") if key in answer
     }
+    to_iso = {code: iso for iso, code in language_codes.items()}
+    language = answer.get("language")
+    iso = None
+    if isinstance(language, str):
+        with contextlib.suppress(ValueError):
+            iso = normalize_language(to_iso.get(language, language))
     return Transcript(
-        text=" ".join(segment.text for segment in segments), segments=segments, signals=timing
+        text=" ".join(segment.text for segment in segments),
+        segments=segments,
+        signals=timing,
+        language=iso,
     )
 
 

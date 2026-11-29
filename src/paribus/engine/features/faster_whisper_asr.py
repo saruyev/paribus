@@ -25,7 +25,7 @@ from paribus.engine.features.asr import (
     register_asr,
     transcribe_channels,
 )
-from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, whisper_code
+from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
 from paribus.engine.types import TextSegment, Transcript, Word
 
 # `transcribe` arguments set per call or not about decoding, left out of `settings()`.
@@ -176,6 +176,7 @@ class FasterWhisperAsr:
             text=" ".join(part.text for part in parts if part.text),
             segments=parts,
             signals={"language_probability": float(info.language_probability)},
+            language=iso_code(info.language),
         )
 
 

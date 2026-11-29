@@ -173,6 +173,7 @@ def test_a_run_becomes_segments_signals_and_timing(tmp_path: Path) -> None:
     asr.close()
 
     assert transcript.text == "Hola mundo"
+    assert transcript.language == "jv"  # the engine said `jw`
     assert transcript.signals == {"engine_ms": 12.5, "state_ms": 3.0}
     [segment] = transcript.segments or []
     assert segment.end == pytest.approx(1.0)  # resampled to 16 kHz: 16000 samples

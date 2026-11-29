@@ -20,3 +20,9 @@ _WHISPER_CODE = {"jv": "jw"}
 def whisper_code(language: str | None) -> str | None:
     """Return the code Whisper wants for an ISO 639-1 one; None stays None (detect)."""
     return _WHISPER_CODE.get(language, language) if language else None
+
+
+def iso_code(code: str | None) -> str | None:
+    """Return the ISO 639-1 code for one Whisper gave, or None if there is none (`haw`)."""
+    iso = {whisper: ours for ours, whisper in _WHISPER_CODE.items()}.get(code or "", code)
+    return iso if iso in WHISPER_LANGUAGES else None

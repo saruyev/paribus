@@ -51,7 +51,9 @@ class _Fake:
             temperature=0.0,
         )
         info = SimpleNamespace(
-            language_probability=0.98, transcription_options=_Options(kwargs["beam_size"])
+            language="jw",
+            language_probability=0.98,
+            transcription_options=_Options(kwargs["beam_size"]),
         )
         return iter([segment]), info
 
@@ -102,6 +104,14 @@ def test_javanese_is_asked_for_in_whisper_s_own_code() -> None:
     asr, fake = _asr()
     asr.transcribe(AudioData(samples=np.zeros((1, 160), dtype=np.float32), sample_rate=16000), "jv")
     assert fake.calls[0]["language"] == "jw"
+
+
+def test_the_detected_language_is_reported_in_iso_codes() -> None:
+    """Whisper says `jw`; the transcript says `jv`."""
+    asr, _ = _asr()
+    audio = AudioData(samples=np.zeros((1, 160), dtype=np.float32), sample_rate=16000)
+    [transcript] = asr.transcribe(audio)
+    assert transcript.language == "jv"
 
 
 def test_the_type_is_registered_and_knows_whisper_s_languages(

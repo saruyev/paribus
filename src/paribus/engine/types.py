@@ -103,11 +103,22 @@ class TextSegment(_Frozen):
 
 
 class Transcript(_Frozen):
-    """ASR output for one record: full text, optional segments, transcript-level signals."""
+    """ASR output for one record: full text, optional segments, transcript-level signals.
+
+    `language` is the language the model decided on (ISO 639-1), whether it detected it
+    or was told it; None when the model does not say.
+    """
 
     text: str
     segments: list[TextSegment] | None = None
     signals: Signals = Field(default_factory=dict)
+    language: str | None = None
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, value: str | None) -> str | None:
+        """Normalize the code, so `EN` and `en` are one language."""
+        return None if value is None else normalize_language(value)
 
 
 class SampleRecord(_Frozen):
