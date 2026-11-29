@@ -49,7 +49,7 @@ sample takes it whole.
 ## Quick start
 
 ```bash
-uv sync --extra faster-whisper --extra whisper-transformers --extra cpu
+uv sync --extra faster-whisper --extra whisper-transformers --extra transformers-asr --extra cpu
 make bench-lid    # once: forced-lid and hybrid read its answers
 make bench-asr
 ```
@@ -148,6 +148,7 @@ models:
 |---|---|---|
 | `faster-whisper` | `faster-whisper` | CTranslate2: `beam_size`, `temperature`, thresholds, `vad_filter`, `compute_type`, `device` |
 | `whisper-transformers` | `whisper-transformers` | Hugging Face transformers: `long_form` (`sequential` / `chunked`), `num_beams`, `dtype`, `device` |
+| `transformers-asr` | `transformers-asr` | any other ASR model transformers carries: `chunk_length_s`, `timestamps`, `prompt`, `dtype`, `device`; see below |
 | `sidecar` | none | any engine in its own process, see below |
 
 `threads` is one by default, so speeds compare fairly; raise it for every model you
@@ -185,6 +186,56 @@ models:
 
 Change one thing per pair. Two runtimes with their own defaults compare the runtimes as
 you would deploy them; to compare only the engine, give both the same decoding settings.
+
+### Other models on transformers: `transformers-asr`
+
+transformers carries many ASR families besides Whisper: Parakeet (CTC and TDT), wav2vec2,
+LASR, Moonshine, Canary, Qwen3-ASR and more. `transformers-asr` reads any of them from its
+Hugging Face repo, in transformers' format:
+
+```yaml
+models:
+  - type: transformers-asr
+    name: hf-parakeet-ctc
+    model: nvidia/parakeet-ctc-1.1b
+    languages: [en]
+    timestamps: word
+  - type: transformers-asr
+    name: hf-qwen3-asr
+    model: Qwen/Qwen3-ASR-1.7B-hf
+    languages: [en, es, pt, de, fr, zh, ja]
+    prompt: {prompt: "Paribus, Silero"}  # context words, Qwen3-ASR's own argument
+```
+
+`languages` has no default: give the ones the model card states. A model is read one of
+two ways, by its `model_type`:
+
+- **prompted** (Canary, Qwen3-ASR): it is asked in words, so it can be told the language
+  and runs in every mode. `prompt` holds the family's own request arguments (Canary's
+  `punctuation`, Qwen3-ASR's `prompt`), passed as they are. Canary cannot detect a
+  language: told none, it is asked for English.
+- **unprompted** (everything else): it goes through transformers' ASR pipeline and runs
+  in `auto` only. `chunk_length_s` reads long audio in overlapping chunks; `timestamps`
+  (`word` / `char`) gives timed segments where the pipeline has them, CTC today.
+
+`options` go to `generate`. Whisper is refused: use `whisper-transformers`. Nothing cuts
+long audio for a prompted model, so how it copes past its training length is measured.
+
+A prompted family transformers knows but paribus does not is added from your plugin:
+
+```python
+from paribus.engine.features.transformers_asr import Family, Heard, register_family
+
+register_family(
+    "my_asr",  # the model's `model_type`
+    Family(
+        ask=lambda processor, ask: processor.apply_transcription_request(
+            audio=ask.samples, language=ask.language, **ask.prompt
+        ),
+        read=lambda processor, ids: Heard(processor.decode(ids, skip_special_tokens=True)),
+    ),
+)
+```
 
 ### whisper.cpp
 

@@ -155,5 +155,6 @@ def build_asr(raw: Mapping[str, Any]) -> Asr:
 from paribus.engine.features import (  # noqa: E402, F401
     faster_whisper_asr,
     sidecar_asr,
+    transformers_asr,
     whisper_transformers_asr,
 )
