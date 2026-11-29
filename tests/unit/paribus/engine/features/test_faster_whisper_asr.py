@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
@@ -15,6 +16,14 @@ from paribus.engine.features.faster_whisper_asr import (
     FasterWhisperConfig,
     Loaded,
 )
+
+
+@dataclass
+class _Options:
+    """What faster-whisper reports it applied: tokens expanded from `[-1]`."""
+
+    beam_size: int
+    suppress_tokens: tuple[int, ...] = (1, 2, 7)
 
 
 class _Fake:
@@ -41,7 +50,10 @@ class _Fake:
             no_speech_prob=0.01,
             temperature=0.0,
         )
-        return iter([segment]), SimpleNamespace(language_probability=0.98)
+        info = SimpleNamespace(
+            language_probability=0.98, transcription_options=_Options(kwargs["beam_size"])
+        )
+        return iter([segment]), info
 
 
 def _asr(**fields: Any) -> tuple[FasterWhisperAsr, _Fake]:
@@ -109,3 +121,10 @@ def test_a_closed_model_refuses_to_transcribe() -> None:
     asr.close()
     with pytest.raises(RuntimeError, match="closed"):
         asr.transcribe(AudioData(samples=np.zeros((1, 160), dtype=np.float32), sample_rate=16000))
+
+
+def test_settings_take_what_the_framework_reports_it_applied() -> None:
+    """After a call, `[-1]` shows as the tokens faster-whisper actually suppressed."""
+    asr, _ = _asr(options={"suppress_tokens": [-1]})
+    asr.transcribe(AudioData(samples=np.zeros((1, 160), dtype=np.float32), sample_rate=16000))
+    assert asr.settings()["suppress_tokens"] == (1, 2, 7)

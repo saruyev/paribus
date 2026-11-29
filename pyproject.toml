@@ -55,6 +55,10 @@ lid = [
 faster-whisper = [
     "faster-whisper>=1.2",
 ]
+whisper-transformers = [
+    "transformers>=5.24",
+    # torch is needed too; its build is chosen by the extras below.
+]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
 # A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.

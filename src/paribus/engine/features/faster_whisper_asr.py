@@ -13,7 +13,7 @@ it; the built type is registered the same way a user's plugin would register its
 import gc
 import inspect
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from typing import Any, Literal, Protocol
 
 from pydantic import Field
@@ -25,23 +25,9 @@ from paribus.engine.features.asr import (
     register_asr,
     transcribe_channels,
 )
+from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, whisper_code
 from paribus.engine.types import TextSegment, Transcript, Word
 
-# Whisper's languages as ISO 639-1 codes. Whisper writes Javanese as `jw`; `haw` and
-# `yue` have no two-letter code and are left out.
-# fmt: off
-WHISPER_LANGUAGES = [
-    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy",
-    "da", "de", "el", "en", "es", "et", "eu", "fa", "fi", "fo", "fr", "gl", "gu", "ha", "he",
-    "hi", "hr", "ht", "hu", "hy", "id", "is", "it", "ja", "jv", "ka", "kk", "km", "kn", "ko",
-    "la", "lb", "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms", "mt", "my",
-    "ne", "nl", "nn", "no", "oc", "pa", "pl", "ps", "pt", "ro", "ru", "sa", "sd", "si", "sk",
-    "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk", "tl", "tr",
-    "tt", "uk", "ur", "uz", "vi", "yi", "yo", "zh",
-]
-# fmt: on
-# Our code -> Whisper's, where they differ.
-_WHISPER_CODE = {"jv": "jw"}
 # `transcribe` arguments set per call or not about decoding, left out of `settings()`.
 _PER_CALL = {"language", "log_progress"}
 
@@ -53,7 +39,8 @@ class FasterWhisperConfig(AsrConfig):
         model: A size faster-whisper knows (`large-v3-turbo`, `large-v3`, `small`), a
             Hugging Face repo of CTranslate2 weights, or a local folder.
         revision: Commit sha of the weights on the Hub; pin it so a rerun uses the same.
-        device: `cpu`, `cuda` or `auto`.
+        device: `cpu`, `cuda`, `mps` (CTranslate2's experimental Apple GPU backend) or
+            `auto`.
         compute_type: CTranslate2 precision: `int8`, `int8_float16`, `float16`,
             `bfloat16`, `float32`, or `default` (what the weights were saved in).
         beam_size: Beams in beam search; 1 is greedy decoding.
@@ -75,7 +62,7 @@ class FasterWhisperConfig(AsrConfig):
     languages: list[str] = Field(default_factory=lambda: list(WHISPER_LANGUAGES), min_length=1)
     model: str = "large-v3-turbo"
     revision: str | None = None
-    device: Literal["cpu", "cuda", "auto"] = "cpu"
+    device: Literal["cpu", "cuda", "mps", "auto"] = "cpu"
     compute_type: str = "default"
     beam_size: int = Field(default=5, ge=1)
     temperature: list[float] = Field(default_factory=lambda: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
@@ -121,6 +108,9 @@ class FasterWhisperAsr:
         """Keep a loaded model; `load_faster_whisper` builds one from the config."""
         self._config = config
         self._loaded: Loaded | None = loaded
+        # What faster-whisper reports it applied on the last call, which can differ in form
+        # from what was asked (`suppress_tokens: [-1]` becomes the list of tokens).
+        self._applied: dict[str, Any] = {}
 
     @property
     def languages(self) -> Sequence[str]:
@@ -143,7 +133,7 @@ class FasterWhisperAsr:
 
     def settings(self) -> dict[str, Any]:
         """Every `transcribe` setting: the framework's defaults, then fields and options."""
-        return self._open().defaults | self._decoding()
+        return self._open().defaults | self._decoding() | self._applied
 
     def close(self) -> None:
         """Drop the model, so its weights are freed before the next model loads."""
@@ -178,14 +168,21 @@ class FasterWhisperAsr:
 
     def _one(self, samples: Samples, language: str | None) -> Transcript:
         """Transcribe one channel; the segments are read here, inside the timed call."""
-        code = _WHISPER_CODE.get(language, language) if language else None
+        code = whisper_code(language)
         segments, info = self._open().model.transcribe(samples, language=code, **self._decoding())
         parts = [_segment(segment) for segment in segments]
+        self._applied = _applied(info)
         return Transcript(
             text=" ".join(part.text for part in parts if part.text),
             segments=parts,
             signals={"language_probability": float(info.language_probability)},
         )
+
+
+def _applied(info: Any) -> dict[str, Any]:
+    """The decoding options faster-whisper reports it used, if it reports them."""
+    options = getattr(info, "transcription_options", None)
+    return asdict(options) if is_dataclass(options) and not isinstance(options, type) else {}
 
 
 def _segment(segment: Any) -> TextSegment:
