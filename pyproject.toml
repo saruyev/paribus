@@ -47,11 +47,16 @@ tagger = [
     "transformers>=5.24",
     # torch is needed too; its build is chosen by the extras below.
 ]
+lid = [
+    "speechbrain>=1.1",
+    # speechbrain needs torch and torchaudio; their builds are chosen by the extras below.
+]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
 # A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
 cpu = [
     "torch>=2.9",
+    "torchaudio>=2.9",
 ]
 
 # The CPU-only build for Linux and Windows: the PyPI one pulls several GB of CUDA
@@ -63,6 +68,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
+torchaudio = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14"]
@@ -86,7 +92,7 @@ packages = ["paribus", "testsets", "bench"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

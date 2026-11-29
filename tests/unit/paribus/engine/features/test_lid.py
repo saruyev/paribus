@@ -5,6 +5,7 @@ import pytest
 
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.features.lid import (
+    Lengths,
     LidConfig,
     Probs,
     language_channels,
@@ -12,12 +13,13 @@ from paribus.engine.features.lid import (
     language_windows,
     pool,
     restrict,
+    window_lengths,
 )
 
 _LABELS = ["en: English", "fr: French", "iw: Hebrew", "haw: Hawaiian"]
 
 
-def _loud_is_french(batch: Samples) -> Probs:
+def _loud_is_french(batch: Samples, lengths: Lengths) -> Probs:
     """English in quiet windows, French in loud ones, a little of the rest everywhere."""
     loud = np.abs(batch).max(axis=1) > 0.5
     rows = [[0.1, 0.8, 0.05, 0.05] if is_loud else [0.8, 0.1, 0.05, 0.05] for is_loud in loud]
@@ -64,3 +66,20 @@ def test_restrict_refuses_a_language_the_model_does_not_know() -> None:
     """A typo in the expected languages is an error, not a language with no chance."""
     with pytest.raises(ValueError, match="'eng'"):
         restrict({"en": 1.0}, ["eng"])
+
+
+def test_window_lengths_say_how_much_of_the_last_window_is_audio() -> None:
+    """2.5 s in 1 s windows: two full ones and half of the third."""
+    assert window_lengths(5, sample_rate=2, window_s=1.0).tolist() == [1.0, 1.0, 0.5]
+    assert window_lengths(3, sample_rate=10, window_s=1.0).tolist() == [pytest.approx(0.3)]
+
+
+def test_a_short_last_window_weighs_less_in_the_pooled_answer() -> None:
+    """1.5 s: a full English window and half a French one -> two thirds English."""
+    samples = np.zeros((1, 15), dtype=np.float32)
+    samples[0, 12] = 0.9
+    config = LidConfig(type="fake", window_s=1.0)
+
+    (pooled,) = language_channels(AudioData(samples, 10), 10, _loud_is_french, _LABELS, config)
+
+    assert pooled["en"] == pytest.approx((0.8 + 0.1 * 0.5) / 1.5)

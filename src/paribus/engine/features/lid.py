@@ -14,7 +14,6 @@ are built from YAML by `build_lid`, and a new one is added with `register_lid`, 
 editing this module.
 """
 
-import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal, Protocol
 
@@ -31,6 +30,13 @@ type LangScores = dict[str, float]
 
 # Language probabilities shaped (windows, languages), in the order of the model's labels.
 type Probs = npt.NDArray[np.float32]
+
+# How much of each window is audio rather than zero padding, in (0, 1]: all 1 but the
+# last. A model that can ignore padding (ECAPA takes relative lengths) is given it.
+type Lengths = npt.NDArray[np.float32]
+
+# What a model wrapper supplies: windows (windows, frames) and their lengths -> Probs.
+type Classify = Callable[[Samples, Lengths], Probs]
 
 
 class LanguageId(Protocol):
@@ -82,6 +88,22 @@ class LidConfig(BaseModel):
         return self.name or self.type
 
 
+class EcapaConfig(LidConfig):
+    """Settings of SpeechBrain's ECAPA-TDNN language ID, trained on VoxLingua107.
+
+    Attributes:
+        model: Hugging Face model id of the checkpoint.
+        revision: Commit sha of the checkpoint; pin it so a rerun scores with the same
+            weights. None takes the latest, which is fine only for trying things out.
+        batch_size: Windows scored at once; more is faster and uses more memory.
+    """
+
+    type: Literal["ecapa"] = "ecapa"
+    model: str = "speechbrain/lang-id-voxlingua107-ecapa"
+    revision: str | None = None
+    batch_size: int = Field(default=8, ge=1)
+
+
 def language_code(label: str) -> str:
     """Turn a model's label into a language code: `en: English` -> `en`, `iw` -> `he`.
 
@@ -95,26 +117,39 @@ def language_code(label: str) -> str:
         return code.lower()
 
 
-def pool(scores: Sequence[LangScores], how: str) -> LangScores:
+def pool(
+    scores: Sequence[LangScores], how: str, weights: Sequence[float] | None = None
+) -> LangScores:
     """Turn one channel's per-window scores into one answer that sums to 1.
 
+    `weights` (default: all equal) count each window by how much audio it holds, so a
+    last window of half a second does not weigh as much as a full one.
+
     Raises:
-        ValueError: If there are no windows.
+        ValueError: If there are no windows, or not one weight per window.
     """
     if not scores:
         raise ValueError("pooling needs at least one window")
+    shares = np.ones(len(scores)) if weights is None else np.asarray(weights, dtype=np.float64)
+    if len(shares) != len(scores):
+        raise ValueError(f"{len(shares)} weights for {len(scores)} windows")
     codes = list(scores[0])
-    if how == "mean":
-        pooled = {code: sum(window[code] for window in scores) / len(scores) for code in codes}
-    else:
+    table = np.array([[window[code] for code in codes] for window in scores], dtype=np.float64)
+    if how == "log_mean":
         tiny = 1e-12  # a probability of exactly 0 would make every log mean minus infinity
-        pooled = {
-            code: math.exp(
-                sum(math.log(max(window[code], tiny)) for window in scores) / len(scores)
-            )
-            for code in codes
-        }
-    return _normalized(pooled)
+        pooled = np.exp(np.average(np.log(np.maximum(table, tiny)), axis=0, weights=shares))
+    else:
+        pooled = np.average(table, axis=0, weights=shares)
+    return _normalized(dict(zip(codes, pooled.tolist(), strict=True)))
+
+
+def window_lengths(frames: int, sample_rate: int, window_s: float) -> Lengths:
+    """How much of each window `windows` cuts is audio, in (0, 1]: 1 but for the last one."""
+    size = max(1, round(window_s * sample_rate))
+    count = max(1, -(-frames // size))
+    lengths = np.ones(count, dtype=np.float32)
+    lengths[-1] = max(frames - (count - 1) * size, 1) / size
+    return lengths
 
 
 def restrict(scores: LangScores, allowed: Sequence[str]) -> LangScores:
@@ -136,21 +171,22 @@ def restrict(scores: LangScores, allowed: Sequence[str]) -> LangScores:
 def language_windows(
     audio: AudioData,
     sample_rate: int,
-    classify: Callable[[Samples], Probs],
+    classify: Classify,
     labels: Sequence[str],
     config: LidConfig,
 ) -> list[list[LangScores]]:
     """Score every window of every channel: the usual body of `LanguageId.window_scores`.
 
     Each channel of a copy at `sample_rate` is cut into windows of `config.window_s`, and
-    `classify` scores them all at once: (windows, frames) -> (windows, languages). A
-    model wrapper only has to supply `classify` and its labels.
+    `classify` scores them all at once: (windows, frames) and their `Lengths` ->
+    (windows, languages). A model wrapper only has to supply `classify` and its labels.
     """
     codes = [language_code(label) for label in labels]
 
     def channel(samples: Samples) -> list[LangScores]:
         """Score the windows of one channel."""
-        probs = classify(windows(samples, sample_rate, config.window_s))
+        cut = windows(samples, sample_rate, config.window_s)
+        probs = classify(cut, window_lengths(samples.shape[0], sample_rate, config.window_s))
         return [dict(zip(codes, row.tolist(), strict=True)) for row in probs]
 
     return per_channel(audio, sample_rate, channel)
@@ -159,13 +195,18 @@ def language_windows(
 def language_channels(
     audio: AudioData,
     sample_rate: int,
-    classify: Callable[[Samples], Probs],
+    classify: Classify,
     labels: Sequence[str],
     config: LidConfig,
 ) -> list[LangScores]:
-    """Score every channel, pooled by `config.pool`: the usual body of `LanguageId.scores`."""
+    """Score every channel, pooled by `config.pool` with windows weighed by their length.
+
+    This is the usual body of `LanguageId.scores`.
+    """
+    frames = round(audio.samples.shape[1] * sample_rate / audio.sample_rate)
+    weights = window_lengths(frames, sample_rate, config.window_s).tolist()
     return [
-        pool(scores, config.pool)
+        pool(scores, config.pool, weights)
         for scores in language_windows(audio, sample_rate, classify, labels, config)
     ]
 
@@ -201,3 +242,21 @@ def build_lid(raw: Mapping[str, Any]) -> LanguageId:
         ValidationError: If the settings do not match the type's config.
     """
     return LIDS.build(raw)
+
+
+def _ecapa(config: EcapaConfig) -> LanguageId:
+    """Build the ECAPA LID, importing it only now, since it needs `paribus[lid]`.
+
+    Raises:
+        ImportError: If `speechbrain` or `torch` is not installed.
+    """
+    try:
+        from paribus.engine.features.ecapa_lid import load_ecapa
+    except ModuleNotFoundError as error:
+        if error.name not in {"speechbrain", "torch"}:
+            raise
+        raise ImportError("LID type 'ecapa' needs the extra: pip install 'paribus[lid]'") from None
+    return load_ecapa(config)
+
+
+register_lid("ecapa", EcapaConfig, _ecapa)
