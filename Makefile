@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid whisper-sidecar demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -28,6 +28,13 @@ whisper-sidecar:
 	cmake -S native/whisper_shim -B $(SIDECAR_BUILD) -DWHISPER_CPP_DIR=$(WHISPER_CPP_DIR) \
 		-DCMAKE_BUILD_TYPE=Release $(CMAKE_ARGS)
 	cmake --build $(SIDECAR_BUILD) --config Release
+
+# Does a sidecar speak the protocol? e.g.
+# `make sidecar-check SIDECAR="build/whisper-sidecar/ws-sidecar --model ggml-tiny.bin"`.
+SIDECAR ?=
+
+sidecar-check:
+	uv run python -m bench.sidecar_check -- $(SIDECAR)
 
 # Built test sets and benchmark results live outside the repo; override on the command line,
 # e.g. `make testsets FORCE=1` to rebuild, or `make bench-vad GRID=my-grid.yaml`.

@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from bench.sidecar_check import main as check_main
 from paribus.engine.audio import AudioData
 from paribus.engine.features.asr import build_asr
 
@@ -154,6 +155,11 @@ def test_the_sidecar_asr_type_transcribes_through_it(sidecar_binary: Path, tmp_p
     assert transcripts[0].signals["engine_ms"] >= 0
     assert (settings["strategy"], settings["language"]) == ("beam", "zh")
     assert runtime["engine"] == "whisper.cpp" and runtime["build_flags"] == "STUB=ON"
+
+
+def test_the_protocol_check_passes_the_cpp_sidecar(sidecar_binary: Path) -> None:
+    """The C++ reference passes the same check anyone's sidecar has to pass."""
+    assert check_main(["--timeout", "30", "--", str(sidecar_binary), "--model", "m.bin"]) == 0
 
 
 def test_a_model_that_does_not_load_exits_with_an_error(sidecar_binary: Path) -> None:
