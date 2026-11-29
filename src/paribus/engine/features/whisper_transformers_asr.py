@@ -11,8 +11,15 @@ thresholds, and it reads long audio one of two ways (`long_form`):
   in batches, and how words get lost or doubled at the seams.
 
 transformers gives text and timestamps but, unlike faster-whisper, no per-segment
-`avg_logprob` or `no_speech_prob`, so its transcripts carry no signals: which runtime
-exposes which signal is itself something the benchmark shows.
+`avg_logprob` or `no_speech_prob`: which runtime exposes which signal is itself
+something the benchmark shows.
+
+The language Whisper detects is read back in both modes. `sequential` detects it the way
+`generate` does when it is not told (one decoder step on the first 30 s), keeps the
+probability as the transcript's `language_probability`, and passes the language on, so
+the work done is the same as `generate`'s own. `chunked` leaves detection to the
+pipeline, which detects per chunk and reports only the language, so it has no
+probability; the first chunk's language is the transcript's.
 """
 
 import gc
@@ -29,14 +36,32 @@ from paribus.engine.features.asr import (
     register_asr,
     transcribe_channels,
 )
-from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, whisper_code
+from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
 from paribus.engine.types import TextSegment, Transcript
 
 # One piece of decoded text: (start s, end s or None when Whisper gave none, text).
 type Piece = tuple[float, float | None, str]
+
+
+@dataclass(frozen=True)
+class Decoded:
+    """What one channel decoded to.
+
+    Attributes:
+        pieces: The text, piece by piece.
+        language: Whisper's code of the language it wrote in, None if unknown.
+        probability: How sure Whisper was of a language it detected; None when it was
+            told the language, or the mode does not say.
+    """
+
+    pieces: list[Piece]
+    language: str | None
+    probability: float | None = None
+
+
 # What the loader builds: one channel at 16 kHz and the language code Whisper wants
-# (None: detect) -> the pieces of text.
-type Decode = Callable[[Samples, str | None], list[Piece]]
+# (None: detect) -> what it decoded.
+type Decode = Callable[[Samples, str | None], Decoded]
 
 
 # What transformers does when the generation config leaves a value None.
@@ -183,16 +208,23 @@ class WhisperTransformersAsr:
         return self._loaded
 
     def _one(self, samples: Samples, language: str | None) -> Transcript:
-        """Transcribe one channel and keep Whisper's timestamps as segments."""
-        code = whisper_code(language)
-        pieces = self._open().decode(samples, code)
+        """Transcribe one channel; keep Whisper's timestamps as segments and its language."""
+        decoded = self._open().decode(samples, whisper_code(language))
         duration = samples.shape[0] / self.sample_rate
         segments = [
             TextSegment(start=start, end=max(duration if end is None else end, start), text=text)
-            for start, end, text in ((s, e, t.strip()) for s, e, t in pieces)
+            for start, end, text in ((s, e, t.strip()) for s, e, t in decoded.pieces)
             if text
         ]
-        return Transcript(text=" ".join(segment.text for segment in segments), segments=segments)
+        signals = {}
+        if decoded.probability is not None:
+            signals["language_probability"] = decoded.probability
+        return Transcript(
+            text=" ".join(segment.text for segment in segments),
+            segments=segments,
+            signals=signals,
+            language=iso_code(decoded.language),
+        )
 
 
 def load_whisper_transformers(config: WhisperTransformersConfig) -> WhisperTransformersAsr:
@@ -244,7 +276,7 @@ def _sequential(config: WhisperTransformersConfig, model: Any, processor: Any) -
 
     window = 30 * WhisperTransformersAsr.sample_rate
 
-    def decode(samples: Samples, language: str | None) -> list[Piece]:
+    def decode(samples: Samples, language: str | None) -> Decoded:
         """One channel; audio over 30 s goes through transformers' long-form path."""
         long = samples.shape[0] > window
         features = processor(
@@ -255,18 +287,23 @@ def _sequential(config: WhisperTransformersConfig, model: Any, processor: Any) -
             **({"truncation": False, "padding": "longest"} if long else {}),
         )
         dtype = next(model.parameters()).dtype
+        inputs = features.input_features.to(config.device, dtype)
+        probability = None
         with torch.inference_mode():
+            if language is None:
+                language, probability = detect_language(model, inputs)
             ids = model.generate(
-                features.input_features.to(config.device, dtype),
+                inputs,
                 attention_mask=features.attention_mask.to(config.device),
                 language=language,
                 task="transcribe",
                 return_timestamps=True,
                 **config.generation(),
             )
-        return decoded_pieces(
+        pieces = decoded_pieces(
             processor.tokenizer.decode(ids[0], skip_special_tokens=True, output_offsets=True)
         )
+        return Decoded(pieces, language, probability)
 
     return decode
 
@@ -286,22 +323,60 @@ def _chunked(config: WhisperTransformersConfig, model: Any, processor: Any) -> D
         device=config.device,
     )
 
-    def decode(samples: Samples, language: str | None) -> list[Piece]:
-        """One channel through the pipeline, with Whisper's timestamps."""
+    def decode(samples: Samples, language: str | None) -> Decoded:
+        """One channel through the pipeline, with Whisper's timestamps and language."""
         generate = config.generation() | {"task": "transcribe"}
         if language:
             generate["language"] = language
         result: Any = pipe(  # one input gives one dict, though typed as a list
             {"raw": samples, "sampling_rate": WhisperTransformersAsr.sample_rate},
             return_timestamps=True,
+            return_language=True,
             generate_kwargs=generate,
         )
-        return [
+        chunks = result.get("chunks", [])
+        pieces = [
             (float(chunk["timestamp"][0] or 0.0), _end(chunk["timestamp"][1]), chunk["text"])
-            for chunk in result.get("chunks", [])
+            for chunk in chunks
         ]
+        return Decoded(pieces, language or chunk_language(chunks))
 
     return decode
+
+
+def detect_language(model: Any, inputs: Any) -> tuple[str, float]:
+    """Whisper's language for the first 30 s of `inputs`, and how sure it is.
+
+    The same computation as transformers' `detect_language`, which `generate` runs when
+    it is not told the language: one decoder step after the start token, the logits kept
+    to language tokens. Done here so the softmax is kept, not only its argmax.
+    """
+    import torch
+
+    config = model.generation_config
+    start = torch.full((inputs.shape[0], 1), config.decoder_start_token_id, device=inputs.device)
+    logits = model(
+        input_features=inputs[:, :, :3000], decoder_input_ids=start, use_cache=False
+    ).logits[0, -1]
+    ids = list(config.lang_to_id.values())
+    probabilities = torch.softmax(logits[ids].float(), dim=-1)
+    best = int(probabilities.argmax())
+    token = list(config.lang_to_id)[best]  # "<|es|>"
+    return token[2:-2], float(probabilities[best])
+
+
+def chunk_language(chunks: Sequence[dict[str, Any]]) -> str | None:
+    """Whisper's code for the language of the first chunk that has one.
+
+    The pipeline names languages in full ("spanish"); Whisper's tokenizer maps them back.
+    """
+    from transformers.models.whisper.tokenization_whisper import TO_LANGUAGE_CODE
+
+    for chunk in chunks:
+        if chunk.get("language"):
+            code: str | None = TO_LANGUAGE_CODE.get(str(chunk["language"]))
+            return code
+    return None
 
 
 def decoded_pieces(decoded: dict[str, Any]) -> list[Piece]:

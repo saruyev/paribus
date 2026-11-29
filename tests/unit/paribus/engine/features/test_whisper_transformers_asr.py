@@ -1,6 +1,7 @@
 """Tests for the whisper-transformers ASR type, on a fake decoder: no weights, no torch."""
 
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -8,11 +9,13 @@ import pytest
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.features.asr import build_asr
 from paribus.engine.features.whisper_transformers_asr import (
+    Decoded,
     Loaded,
-    Piece,
     WhisperTransformersAsr,
     WhisperTransformersConfig,
+    chunk_language,
     decoded_pieces,
+    detect_language,
 )
 
 
@@ -20,10 +23,11 @@ def _asr(**fields: object) -> tuple[WhisperTransformersAsr, list[tuple[int, str 
     """An ASR whose decoder returns two pieces, the last one left open, and logs calls."""
     calls: list[tuple[int, str | None]] = []
 
-    def decode(samples: Samples, language: str | None) -> list[Piece]:
-        """Two pieces of text; Whisper left the end of the second one open."""
+    def decode(samples: Samples, language: str | None) -> Decoded:
+        """Two pieces of text, the second left open; told nothing, Javanese at 70%."""
         calls.append((samples.shape[0], language))
-        return [(0.0, 1.0, " Hola "), (1.0, None, " mundo"), (1.5, 1.6, "  ")]
+        pieces = [(0.0, 1.0, " Hola "), (1.0, None, " mundo"), (1.5, 1.6, "  ")]
+        return Decoded(pieces, language) if language else Decoded(pieces, "jw", 0.7)
 
     defaults = {"num_beams": None, "temperature": None, "max_length": 448}
     loaded = Loaded(decode, {"framework": "transformers"}, defaults)
@@ -46,6 +50,61 @@ def test_pieces_become_segments_an_open_end_closing_at_the_clip_end() -> None:
     assert ends == [1.0, pytest.approx(2.0)]
     assert transcript.signals == {}
     assert calls == [(32000, "jw")]
+
+
+def test_the_language_comes_back_in_iso_with_its_probability_when_detected() -> None:
+    """Whisper's `jw` is Javanese, `jv`; a detected language carries how sure it was."""
+    asr, _ = _asr()
+    [told] = asr.transcribe(_audio(), "jv")
+    [detected] = asr.transcribe(_audio())
+    assert (told.language, told.signals) == ("jv", {})
+    assert (detected.language, detected.signals) == ("jv", {"language_probability": 0.7})
+
+
+class _Logits:
+    """What a Whisper forward pass returns, as far as language detection reads it."""
+
+    def __init__(self, logits: object) -> None:
+        """Keep the logits."""
+        self.logits = logits
+
+
+class _Whisper:
+    """A fake Whisper whose one decoder step favours Spanish over English."""
+
+    def __init__(self) -> None:
+        """Language tokens 5 (en) and 7 (es); start token 1."""
+        self.generation_config = SimpleNamespace(
+            decoder_start_token_id=1, lang_to_id={"<|en|>": 5, "<|es|>": 7}
+        )
+        self.seen: dict[str, object] = {}
+
+    def __call__(self, **inputs: object) -> _Logits:
+        """Logits over 10 tokens: es high, en lower, a non-language token highest."""
+        import torch
+
+        self.seen = inputs
+        logits = torch.zeros(1, 1, 10)
+        logits[0, -1, 5], logits[0, -1, 7], logits[0, -1, 9] = 0.0, float(np.log(3.0)), 50.0
+        return _Logits(logits)
+
+
+def test_detection_keeps_the_softmax_over_language_tokens_only() -> None:
+    """Non-language tokens do not count; only the first 30 s are read, after the start."""
+    torch = pytest.importorskip("torch")
+    model = _Whisper()
+    code, probability = detect_language(model, torch.zeros(1, 128, 4500))
+    assert (code, probability) == ("es", pytest.approx(0.75))
+    assert model.seen["input_features"].shape[-1] == 3000  # type: ignore[attr-defined]
+    assert model.seen["decoder_input_ids"].tolist() == [[1]]  # type: ignore[attr-defined]
+
+
+def test_the_pipeline_s_language_name_becomes_whisper_s_code() -> None:
+    """The first chunk that names a language decides; none named is None."""
+    pytest.importorskip("transformers")
+    chunks = [{"text": "", "language": None}, {"text": "hola", "language": "spanish"}]
+    assert chunk_language(chunks) == "es"
+    assert chunk_language([{"text": "x"}]) is None
 
 
 def test_unset_fields_are_left_to_the_model_s_generation_config() -> None:
