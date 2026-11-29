@@ -14,6 +14,7 @@ from paribus.engine.features.tagger import (
     pool,
     register_tagger,
     tag_channels,
+    window_channels,
     windows,
 )
 
@@ -54,10 +55,10 @@ def test_a_class_the_model_does_not_have_fails() -> None:
 
 def test_pool_by_max_or_mean() -> None:
     """`max` keeps a short jingle, `mean` says how much of the clip has it."""
-    scores = np.array([[0.9, 0.0], [0.1, 0.4]], dtype=np.float32)
+    scores = {"music": [0.9, 0.1], "noise": [0.0, 0.4]}
 
-    assert pool(scores, ["music", "noise"], "max") == pytest.approx({"music": 0.9, "noise": 0.4})
-    assert pool(scores, ["music", "noise"], "mean") == pytest.approx({"music": 0.5, "noise": 0.2})
+    assert pool(scores, "max") == pytest.approx({"music": 0.9, "noise": 0.4})
+    assert pool(scores, "mean") == pytest.approx({"music": 0.5, "noise": 0.2})
 
 
 def test_tag_channels_scores_every_channel_apart() -> None:
@@ -78,6 +79,23 @@ def test_tag_channels_scores_every_channel_apart() -> None:
         {"speech": 1.0, "music": 0.0, "noise": 0.0},
         {"speech": 1.0, "music": 1.0, "noise": 0.0},
     ]
+
+
+def test_window_channels_keep_every_window_for_later_pooling() -> None:
+    """The window scores `tags` pools are available as they are, per channel."""
+
+    def classify(batch: Samples) -> Probs:
+        """Music in loud windows."""
+        loud = np.abs(batch).max(axis=1) > 0.5
+        return np.stack([~loud, loud, loud * 0, loud * 0], axis=1).astype(np.float32)
+
+    samples = np.zeros((1, 20), dtype=np.float32)
+    samples[0, 15] = 0.9
+    config = TaggerConfig(type="fake", groups=_GROUPS, window_s=1.0)
+
+    (scores,) = window_channels(AudioData(samples, 10), 10, classify, _LABELS, config)
+
+    assert scores == {"speech": [1.0, 0.0], "music": [0.0, 1.0], "noise": [0.0, 0.0]}
 
 
 def test_the_shipped_groups_are_music_noise_and_speech() -> None:

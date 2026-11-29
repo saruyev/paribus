@@ -74,7 +74,9 @@ A tagger scores 10-second windows (the length both built-in models were trained 
 gives a probability for each of AudioSet's 527 classes. Those become a few **groups**:
 a group's score in a window is its most likely class (a window with a guitar is music,
 however unlikely "Pop music" is), and the windows of a clip are pooled by `max` (a short
-jingle in a long call counts) or `mean` (how much of the call has it). The shipped groups
+jingle in a long call counts) or `mean` (how much of the call has it). The bench runs each
+model once, keeps the window scores, and pools them every way the grid's `pools` lists
+(default `[max, mean]`), so one tagger gives a summary row per pool. The shipped groups
 are `music` (156 classes, singing included), `noise` (313 classes: things, nature,
 animals, channel and background sounds) and `speech` (8). They are in
 `src/paribus/engine/features/audioset_groups.yaml`, with how they were built.
@@ -126,8 +128,10 @@ data".
 | `ast` | Audio Spectrogram Transformer, `MIT/ast-finetuned-audioset-10-10-0.4593` (0.459 mAP), 16 kHz | `model`, `revision` (pin a commit sha), `batch_size`, `threads` |
 
 Every tagger also takes `name` (its label in the results), `groups`, `window_s`
-(default 10) and `pool` (`max` or `mean`). `threads` defaults to 1, so speeds compare
-fairly with the single-threaded VADs. The EfficientAT network is an adapted copy of the
+(default 10) and `pool` (`max` or `mean`, what `tags()` returns outside the bench; the
+bench pools by the grid's `pools` instead). `threads` defaults to 1, so speeds compare
+fairly with the single-threaded VADs; raise it to see the speed on more cores, and the
+summary shows it next to `rtf`. The EfficientAT network is an adapted copy of the
 author's code (`src/paribus/engine/features/vendor/efficientat`, MIT; its `NOTICE.md`
 says what changed); its weights are downloaded and checked against `sha256`.
 
@@ -151,8 +155,9 @@ which group.
 
 Your own model goes in your own file, next to the grid. You import only from
 `paribus.engine.features.tagger`. A tagger needs `labels` (its class names, in output
-order) and `tags(audio)`; `tag_channels` does the resampling, windows, groups and
-pooling, so you only write `classify`: windows shaped `(windows, frames)` in,
+order), `tags(audio)` (pooled scores) and `window_scores(audio)` (the scores per window,
+which the bench pools itself); `tag_channels` and `window_channels` do the resampling,
+windows and groups, so you only write `classify`: windows shaped `(windows, frames)` in,
 probabilities shaped `(windows, classes)` out. Here is a toy one in `my_taggers.py`
 that calls loud windows music:
 
@@ -170,8 +175,10 @@ from paribus.engine.features.tagger import (
     Probs,
     TaggerConfig,
     Tags,
+    WindowScores,
     register_tagger,
     tag_channels,
+    window_channels,
 )
 
 
@@ -204,6 +211,10 @@ class LoudTagger:
         """Score every channel, on a 16 kHz copy of the audio."""
         return tag_channels(audio, self.sample_rate, self._classify, self.labels, self._config)
 
+    def window_scores(self, audio: AudioData) -> list[WindowScores]:
+        """The same scores per window, before pooling."""
+        return window_channels(audio, self.sample_rate, self._classify, self.labels, self._config)
+
     def _classify(self, windows: np.ndarray) -> Probs:
         """One row per window: (loud, quiet) as 0 or 1."""
         loud = np.sqrt(np.mean(windows**2, axis=1)) > self._level
@@ -233,7 +244,9 @@ Your part of the contract:
   channels.
 - **Scores are independent per class.** AudioSet is multi-label (speech and music at
   once), so a model's logits go through a sigmoid, not a softmax.
-- **Load the model in `__init__`,** not in `tags()`: only `tags()` is timed.
+- **`window_scores()` is `tags()` before pooling:** per channel, a list of window scores
+  for every group. The bench times and pools only this one.
+- **Load the model in `__init__`,** not in `window_scores()`: only that call is timed.
 - **Import heavy libraries lazily** if the grid should load without them: import the
   model's module inside the factory you pass to `register_tagger`, as the built-ins do.
 
@@ -245,8 +258,8 @@ ordinary Python and runs when the grid loads, so only use grids whose plugins yo
 
 `--out` holds three files.
 
-**`summary.csv`**: one row per set, condition, tagger and added group (`target`), plus
-`all` rows per set, tagger and group. An empty cell means there is no basis for it
+**`summary.csv`**: one row per set, condition, tagger, pool and added group (`target`),
+plus `all` rows per set, tagger, pool and group. An empty cell means there is no basis for it
 (background-only clips have no rise).
 
 | Column | Meaning |
@@ -257,14 +270,16 @@ ordinary Python and runs when the grid loads, so only use grids whose plugins yo
 | `mean_rise` | Mean rise of that score over the clean phrase |
 | `found_rate` | Share of clips where the background was found (see the table above) |
 | `confused_rate` | Share of clips where it was taken for another group |
-| `rtf` | Seconds of `tags()` per second of audio, over every clip run in that group |
+| `rtf` | Seconds of `window_scores()` per second of audio, over every clip run in that group; the same for every pool, since the model ran once |
+| `threads` | The tagger's `threads`, so an `rtf` is read with the cores it used |
 
 Read the SNR conditions as a curve: `found_rate` on `music_snr20`, `music_snr10` and
 `music_snr0` says how quiet music under speech may be before the tagger stops noticing.
 
-**`clips.jsonl`**: one line per clip and tagger, with the group scores per channel, the
-added group and the time taken. It holds what is needed to rescore with another `margin`,
-`threshold` or way of combining channels without running the models again.
+**`clips.jsonl`**: one line per clip and tagger, with the group scores of every window
+per channel (`windows`), the added group and the time taken. It holds what is needed to
+rescore with another `margin`, `threshold`, pooling or way of combining channels without
+running the models again.
 
 **`run.json`**: the grid, the manifests, how many records were not needed, how many
 corrupted clips had no clean phrase to pair with (`unpaired`, left out rather than
@@ -272,5 +287,5 @@ guessed), the assumption above in words, the git sha, package versions and the m
 
 ## Shipped grids
 
-- `grids/tagger-t0.yaml`: EfficientAT `mn10_as` pooled by `max` and by `mean`, against
-  AST, on the T0 sets' MUSAN music and noise.
+- `grids/tagger-t0.yaml`: EfficientAT `mn10_as` against AST, each pooled by `max` and by
+  `mean`, on the T0 sets' MUSAN music and noise.

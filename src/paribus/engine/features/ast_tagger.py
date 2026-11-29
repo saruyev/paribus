@@ -17,7 +17,14 @@ import torch
 from transformers import ASTFeatureExtractor, ASTForAudioClassification
 
 from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.tagger import AstConfig, Probs, Tags, tag_channels
+from paribus.engine.features.tagger import (
+    AstConfig,
+    Probs,
+    Tags,
+    WindowScores,
+    tag_channels,
+    window_channels,
+)
 
 
 class AstTagger:
@@ -55,6 +62,10 @@ class AstTagger:
     def tags(self, audio: AudioData) -> list[Tags]:
         """Return the group scores of every channel."""
         return tag_channels(audio, self.sample_rate, self._classify, self._labels, self._config)
+
+    def window_scores(self, audio: AudioData) -> list[WindowScores]:
+        """Return every channel's group scores per window, before pooling."""
+        return window_channels(audio, self.sample_rate, self._classify, self._labels, self._config)
 
     def _classify(self, windows: Samples) -> Probs:
         """Score windows shaped (windows, frames) at 16 kHz, `batch_size` at a time."""

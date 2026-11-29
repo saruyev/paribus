@@ -28,6 +28,9 @@ from paribus.engine.audio import AudioData, Samples, per_channel
 # Group name -> probability for one channel, e.g. {"music": 0.93, "speech": 0.99}.
 type Tags = dict[str, float]
 
+# Group name -> its score in every window of one channel, in time order.
+type WindowScores = dict[str, list[float]]
+
 # Class probabilities shaped (windows, classes), in the order of the model's labels.
 type Probs = npt.NDArray[np.float32]
 
@@ -52,7 +55,15 @@ class Tagger(Protocol):
         """Return the group scores of every channel, in channel order.
 
         Mono audio gives a list with one entry. Each entry has one score in [0, 1] per
-        group of the tagger's config.
+        group of the tagger's config, pooled over windows as the config says.
+        """
+        ...
+
+    def window_scores(self, audio: AudioData) -> list[WindowScores]:
+        """Return every channel's group scores per window, before pooling.
+
+        `tags` is these pooled; the benchmark uses them to compare ways of pooling
+        without running the model again.
         """
         ...
 
@@ -181,10 +192,37 @@ def group_scores(
     return np.stack(columns, axis=1).astype(np.float32)
 
 
-def pool(scores: npt.NDArray[np.float32], groups: Sequence[str], how: str) -> Tags:
-    """Turn per-window group scores into one score per group, by `max` or `mean`."""
-    pooled = scores.max(axis=0) if how == "max" else scores.mean(axis=0)
-    return {group: float(score) for group, score in zip(groups, pooled, strict=True)}
+def pool(scores: WindowScores, how: str) -> Tags:
+    """Turn one channel's per-window group scores into one score per group.
+
+    `max` takes the highest window, `mean` the average over windows.
+    """
+    if how == "max":
+        return {group: max(values) for group, values in scores.items()}
+    return {group: sum(values) / len(values) for group, values in scores.items()}
+
+
+def window_channels(
+    audio: AudioData,
+    sample_rate: int,
+    classify: Callable[[Samples], Probs],
+    labels: Sequence[str],
+    config: TaggerConfig,
+) -> list[WindowScores]:
+    """Score every window of every channel: the usual body of `Tagger.window_scores`.
+
+    Each channel of a copy at `sample_rate` is cut into windows, `classify` scores them
+    all at once (windows, frames) -> (windows, classes), and the class probabilities are
+    grouped. A model wrapper only has to supply `classify`.
+    """
+
+    def channel(samples: Samples) -> WindowScores:
+        """Score the windows of one channel."""
+        probs = classify(windows(samples, sample_rate, config.window_s))
+        scores = group_scores(probs, labels, config.groups)
+        return {group: scores[:, i].tolist() for i, group in enumerate(config.groups)}
+
+    return per_channel(audio, sample_rate, channel)
 
 
 def tag_channels(
@@ -194,20 +232,11 @@ def tag_channels(
     labels: Sequence[str],
     config: TaggerConfig,
 ) -> list[Tags]:
-    """Score every channel of `audio`: the usual body of `Tagger.tags`.
-
-    Each channel of a copy at `sample_rate` is cut into windows, `classify` scores them
-    all at once (windows, frames) -> (windows, classes), and the class probabilities are
-    grouped and pooled. A model wrapper only has to supply `classify`.
-    """
-
-    def channel(samples: Samples) -> Tags:
-        """Score one channel."""
-        probs = classify(windows(samples, sample_rate, config.window_s))
-        scores = group_scores(probs, labels, config.groups)
-        return pool(scores, list(config.groups), config.pool)
-
-    return per_channel(audio, sample_rate, channel)
+    """Score every channel of `audio`, pooled by `config.pool`: the body of `Tagger.tags`."""
+    return [
+        pool(scores, config.pool)
+        for scores in window_channels(audio, sample_rate, classify, labels, config)
+    ]
 
 
 # Tagger types by the `type` key of their config: the config class that validates the

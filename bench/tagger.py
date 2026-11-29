@@ -12,10 +12,13 @@ set without any known background is refused.
 Every clip is decoded once, at its own rate and with all its channels, and every tagger
 gets that same audio; only `tags()` is timed. A record that names a `channel` gets that
 channel alone; any other record has one truth for the whole file, so its channels are
-combined by taking each group's highest score. The run writes `clips.jsonl` (the tags
-of every clip and tagger, per channel, so it can be rescored without running the
-models again), `summary.csv` (one row per set, condition, tagger and added group, plus
-`all` rows) and `run.json` (what was run, where, with which package versions).
+combined by taking each group's highest score. Each tagger runs once per clip; its
+window scores are pooled every way the grid's `pools` lists. The run writes
+`clips.jsonl` (the window scores of every clip and tagger, per channel, so it can be
+rescored or pooled anew without running the models again), `summary.csv` (one row per
+set, condition, tagger, pool and added group, plus `all` rows, with the threads each
+tagger had next to its speed) and `run.json` (what was run, where, with which package
+versions).
 """
 
 import argparse
@@ -24,14 +27,14 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
 from paribus.engine.audio import load_audio
-from paribus.engine.features.tagger import Tagger, Tags, build_tagger
+from paribus.engine.features.tagger import Tagger, Tags, WindowScores, build_tagger, pool
 from paribus.engine.features.tagger_eval import (
     ClipResult,
     Scoring,
@@ -70,6 +73,9 @@ class Grid(BaseModel):
         truth: Group -> the background sources (the part of `background_id` before
             `/`) that count as that group.
         scoring: Baseline condition, margin and threshold for every clip.
+        pools: Ways of pooling window scores to compare. The model runs once per clip;
+            each pool is applied to the same window scores, whatever `pool` a tagger's
+            own config says.
         taggers: Tagger settings as `build_tagger` takes them; labels must be unique.
     """
 
@@ -78,6 +84,7 @@ class Grid(BaseModel):
     plugins: list[Annotated[str, Field(pattern=MODULE)]] = Field(default_factory=list)
     truth: dict[str, list[str]] = Field(min_length=1)
     scoring: ScoringConfig = ScoringConfig()
+    pools: list[Literal["max", "mean"]] = Field(default=["max", "mean"], min_length=1)
     taggers: list[dict[str, Any]] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -91,18 +98,20 @@ class Grid(BaseModel):
 
 @dataclass(frozen=True)
 class Tagged:
-    """One clip as one tagger saw it.
+    """One clip as one tagger saw it, pooled one way.
 
     Attributes:
         set_name: The test set, named after the manifest's folder.
         tagger: The tagger's label.
+        pool: How its window scores were pooled.
         clip: Its combined tags and what is known about it.
         duration: Length of the audio in seconds.
-        elapsed: Seconds the tagger took on it.
+        elapsed: Seconds the tagger took on it (the same for every pool).
     """
 
     set_name: str
     tagger: str
+    pool: str
     clip: TaggedClip
     duration: float
     elapsed: float
@@ -115,7 +124,7 @@ class _Run:
     Attributes:
         grid: The validated grid.
         taggers: Built taggers by label, in grid order.
-        tagged: Every clip run, by every tagger.
+        tagged: Every clip run, by every tagger and pool.
         not_run: Records left out: neither baseline nor with a known background.
         unpaired: Corrupted clips without a baseline, by (set, tagger).
     """
@@ -125,6 +134,11 @@ class _Run:
     tagged: list[Tagged] = field(default_factory=list)
     not_run: int = 0
     unpaired: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def threads(self) -> dict[str, int]:
+        """CPU threads each tagger was given, by label, so speeds are read in context."""
+        return {_label(raw): int(raw.get("threads", 1)) for raw in self.grid.taggers}
 
     @property
     def scoring(self) -> Scoring:
@@ -160,36 +174,41 @@ def combine(channels: list[Tags]) -> Tags:
 
 
 def run_clip(set_name: str, record: SampleRecord, run: _Run, out: Any) -> None:
-    """Decode one record once, run every tagger on it, write a `clips.jsonl` line each."""
+    """Decode one record once, run every tagger on it once, pool every grid way.
+
+    One `clips.jsonl` line per tagger holds the window scores per channel, so any
+    pooling can be recomputed later without the model.
+    """
     audio = load_audio(record)
     background = record.meta.get("background_id")
     added = added_tag(str(background) if background is not None else None, run.grid.truth)
     source_id = record.meta.get("source_id")
     for label, tagger in run.taggers.items():
         started = time.perf_counter()
-        channels = tagger.tags(audio)
+        channels = tagger.window_scores(audio)
         elapsed = time.perf_counter() - started
-        tags = combine(channels)
-        _check_groups(label, tags, run.grid.truth)
-        clip = TaggedClip(
-            condition=str(record.meta.get("condition", "")),
-            source_id=str(source_id) if source_id is not None else None,
-            channel=record.channel,
-            added=added,
-            tags=tags,
-        )
-        run.tagged.append(Tagged(set_name, label, clip, audio.duration, elapsed))
+        for how in run.grid.pools:
+            tags = combine([pool(scores, how) for scores in channels])
+            _check_groups(label, tags, run.grid.truth)
+            clip = TaggedClip(
+                condition=str(record.meta.get("condition", "")),
+                source_id=str(source_id) if source_id is not None else None,
+                channel=record.channel,
+                added=added,
+                tags=tags,
+            )
+            run.tagged.append(Tagged(set_name, label, how, clip, audio.duration, elapsed))
         out.write(json.dumps(_clip_line(record, label, channels, run.tagged[-1])) + "\n")
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:
-    """Return a row per set, condition, tagger and added group, plus `all` rows.
+    """Return a row per set, condition, tagger, pool and added group, plus `all` rows.
 
     Raises:
         ValueError: If a set has no clip with a known added background.
     """
     rows = []
-    for (set_name, label), tagged in sorted(_by(run.tagged, _set_and_tagger).items()):
+    for (set_name, label, how), tagged in sorted(_by(run.tagged, _key).items()):
         clips = [item.clip for item in tagged]
         try:
             results, unpaired = score_clips(clips, list(run.grid.truth), run.scoring)
@@ -197,24 +216,27 @@ def summary_rows(run: _Run) -> list[dict[str, Any]]:
             raise ValueError(f"set {set_name!r}: {error}") from None
         run.unpaired[f"{set_name}/{label}"] = unpaired
         speeds = _rtf(tagged)
+        threads = run.threads.get(label)
         groups: dict[tuple[str, str], list[ClipResult]] = {}
         for result in results:
             for condition in (result.condition, "all"):
                 groups.setdefault((condition, result.target), []).append(result)
         for (condition, target), group in sorted(groups.items()):
-            row = {"set": set_name, "condition": condition, "tagger": label, "target": target}
-            rows.append(row | asdict(summarize(group)) | {"rtf": speeds.get(condition)})
+            row = {"set": set_name, "condition": condition, "tagger": label, "pool": how}
+            row |= {"target": target} | asdict(summarize(group))
+            rows.append(row | {"rtf": speeds.get(condition), "threads": threads})
     return rows
 
 
 def print_table(rows: list[dict[str, Any]]) -> None:
     """Print the headline numbers of every row, `-` where there is no basis for one."""
     columns = ("win_rate", "mean_rise", "found_rate", "confused_rate", "rtf")
-    head = f"{'set':<16}{'condition':<16}{'tagger':<24}{'target':<8}"
+    head = f"{'set':<16}{'condition':<16}{'tagger':<20}{'pool':<6}{'target':<8}"
     print(head + "".join(f"{c:>15}" for c in columns))
     for row in rows:
         cells = "".join(f"{cell(row[c]):>15}" for c in columns)
-        name = f"{row['set']:<16}{row['condition']:<16}{row['tagger']:<24}{row['target']:<8}"
+        name = f"{row['set']:<16}{row['condition']:<16}{row['tagger']:<20}{row['pool']:<6}"
+        name += f"{row['target']:<8}"
         print(name + cells)
 
 
@@ -278,9 +300,9 @@ def _by[K](tagged: list[Tagged], key: Callable[[Tagged], K]) -> dict[K, list[Tag
     return groups
 
 
-def _set_and_tagger(item: Tagged) -> tuple[str, str]:
-    """Group key: the set and the tagger."""
-    return (item.set_name, item.tagger)
+def _key(item: Tagged) -> tuple[str, str, str]:
+    """Group key: the set, the tagger and the pool."""
+    return (item.set_name, item.tagger, item.pool)
 
 
 def _rtf(tagged: list[Tagged]) -> dict[str, float]:
@@ -294,9 +316,9 @@ def _rtf(tagged: list[Tagged]) -> dict[str, float]:
 
 
 def _clip_line(
-    record: SampleRecord, label: str, channels: list[Tags], item: Tagged
+    record: SampleRecord, label: str, channels: list[WindowScores], item: Tagged
 ) -> dict[str, Any]:
-    """Return one `clips.jsonl` line: the record, the tagger, its tags per channel."""
+    """Return one `clips.jsonl` line: the record, the tagger, its window scores per channel."""
     return {
         "set": item.set_name,
         "id": record.id,
@@ -305,7 +327,7 @@ def _clip_line(
         "channel": item.clip.channel,
         "added": item.clip.added,
         "tagger": label,
-        "tags": channels,
+        "windows": channels,
         "duration": item.duration,
         "elapsed": item.elapsed,
     }

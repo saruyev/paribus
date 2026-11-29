@@ -23,8 +23,10 @@ from paribus.engine.features.tagger import (
     EfficientAtConfig,
     Probs,
     Tags,
+    WindowScores,
     audioset_labels,
     tag_channels,
+    window_channels,
 )
 from paribus.engine.features.vendor.efficientat import MelSpectrogram, mobilenet
 from paribus.engine.features.vendor.efficientat.mobilenet import MN
@@ -68,6 +70,10 @@ class EfficientAtTagger:
     def tags(self, audio: AudioData) -> list[Tags]:
         """Return the group scores of every channel."""
         return tag_channels(audio, self.sample_rate, self._classify, self._labels, self._config)
+
+    def window_scores(self, audio: AudioData) -> list[WindowScores]:
+        """Return every channel's group scores per window, before pooling."""
+        return window_channels(audio, self.sample_rate, self._classify, self._labels, self._config)
 
     def _classify(self, windows: Samples) -> Probs:
         """Score windows shaped (windows, frames) at 32 kHz, `batch_size` at a time."""

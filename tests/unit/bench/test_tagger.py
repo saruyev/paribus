@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from bench import tagger as bench
 from paribus.engine.audio import AudioData
 from paribus.engine.features import tagger as tagger_module
-from paribus.engine.features.tagger import TaggerConfig, Tags, register_tagger
+from paribus.engine.features.tagger import TaggerConfig, Tags, WindowScores, register_tagger
 
 _GRID = "truth: {music: [musan_music], noise: [musan_noise]}\ntaggers: [{type: loud}]\n"
 
@@ -41,6 +41,10 @@ class _LoudTagger:
             {"music": float(np.abs(channel).max()), "noise": 0.1, "speech": 0.5}
             for channel in audio.samples
         ]
+
+    def window_scores(self, audio: AudioData) -> list[WindowScores]:
+        """Two windows per channel: silence, then the channel's peak level."""
+        return [{group: [0.0, score] for group, score in tags.items()} for tags in self.tags(audio)]
 
 
 @pytest.fixture(autouse=True)
@@ -123,10 +127,9 @@ def test_summary_judges_the_rise_and_the_background_alone(
     """Music under speech rose from 0.1 to 0.8; music alone reached the threshold."""
     out = _main(tmp_path, monkeypatch, _corrupted_set(tmp_path / "t0"))
 
-    rows = {
-        row["condition"]: row
-        for row in csv.DictReader((out / "summary.csv").read_text().splitlines())
-    }
+    table = list(csv.DictReader((out / "summary.csv").read_text().splitlines()))
+    rows = {row["condition"]: row for row in table if row["pool"] == "max"}
+    means = {row["condition"]: row for row in table if row["pool"] == "mean"}
     assert set(rows) == {"music_snr10", "only_music", "all"}
     mixed = rows["music_snr10"]
     assert (mixed["target"], mixed["paired"], float(mixed["win_rate"])) == ("music", "1", 1.0)
@@ -134,6 +137,9 @@ def test_summary_judges_the_rise_and_the_background_alone(
     alone = rows["only_music"]
     assert (alone["paired"], alone["win_rate"], float(alone["found_rate"])) == ("0", "", 1.0)
     assert float(rows["all"]["found_rate"]) == 1.0
+    # The same model run, pooled by mean over a silent and a loud window: half the rise.
+    assert float(means["music_snr10"]["mean_rise"]) == pytest.approx(0.35, abs=1e-3)
+    assert rows["all"]["threads"] == "1"
 
 
 def test_a_set_without_corruption_is_refused(
@@ -162,7 +168,8 @@ def test_channels_combine_unless_the_record_names_one(tmp_path: Path) -> None:
         for record in bench.iter_records(manifest, run):
             bench.run_clip("calls", record, run, out)
 
-    assert [item.clip.tags["music"] for item in run.tagged] == [
+    pooled_by_max = [item for item in run.tagged if item.pool == "max"]
+    assert [item.clip.tags["music"] for item in pooled_by_max] == [
         pytest.approx(0.7, abs=1e-3),
         pytest.approx(0.1, abs=1e-3),
     ]
