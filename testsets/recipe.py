@@ -11,6 +11,7 @@ Settings that vary from clip to clip are a `Range`: a number for a fixed value, 
 import importlib
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
@@ -39,6 +40,17 @@ def _ordered(value: float | tuple[float, float]) -> float | tuple[float, float]:
 
 
 type Range = Annotated[float | tuple[float, float], AfterValidator(_ordered)]
+
+
+def _duration_range(value: tuple[float, float]) -> tuple[float, float]:
+    """Reject a duration filter that is not `[low, high]` with `0 <= low <= high`."""
+    if not 0 <= value[0] <= value[1]:
+        raise ValueError(f"duration must be [low, high] with 0 <= low <= high, got {value}")
+    return value
+
+
+# Keep only phrases whose length in seconds is within `[low, high]`.
+type Duration = Annotated[tuple[float, float], AfterValidator(_duration_range)]
 
 # A dotted Python module name, as `plugins` lists them.
 _MODULE = r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
@@ -130,7 +142,7 @@ class SpeechInput(_Model):
 
     source: SourceSettings
     take: int = Field(ge=1)
-    duration: tuple[float, float] | None = None
+    duration: Duration | None = None
     concat: Concat | None = None
     dialogue: Dialogue | None = None
 
@@ -140,14 +152,6 @@ class SpeechInput(_Model):
         if self.concat is not None and self.dialogue is not None:
             raise ValueError("a speech input takes concat or dialogue, not both")
         return self
-
-    @field_validator("duration")
-    @classmethod
-    def _duration(cls, value: tuple[float, float] | None) -> tuple[float, float] | None:
-        """Check that the duration filter is a valid, non-negative range."""
-        if value is not None and not 0 <= value[0] <= value[1]:
-            raise ValueError(f"duration must be [low, high] with 0 <= low <= high, got {value}")
-        return value
 
 
 class Background(_Model):
@@ -171,6 +175,40 @@ class Background(_Model):
         if (self.license_column is None) != (self.licenses is None):
             raise ValueError("license_column and licenses go together")
         return self
+
+
+class InsertPool(_Model):
+    """A pool of phrases in another language, which `insert` puts into the speech.
+
+    Unlike a background, every phrase keeps its language and its transcript: they become
+    the inserted stretch's language truth and its part of the clip's reference. Take the
+    pool from a different split than the speech when the corpus is parallel (FLEURS),
+    or a phrase may get its own translation inserted into it.
+
+    Attributes:
+        source: A source config for the phrases; it must give each record a language.
+        duration: Keep only phrases whose length in seconds is within `[low, high]`.
+    """
+
+    source: SourceSettings
+    duration: Duration | None = None
+
+
+@dataclass(frozen=True)
+class PoolPhrase:
+    """One phrase of an insert pool, as `OpContext.phrase` hands it to an operation.
+
+    Attributes:
+        id: `<source name>/<record id>`, noted in the clip's `meta` as `insert_id`.
+        clip: Mono audio at the rate asked for, with its speech spans.
+        language: The phrase's language code.
+        reference: Its gold transcript, if the source has one.
+    """
+
+    id: str
+    clip: Clip
+    language: str
+    reference: str | None
 
 
 class OpContext(Protocol):
@@ -200,6 +238,19 @@ class OpContext(Protocol):
 
     def fill(self, fill: str, frames: int, floor_dbfs: float, sample_rate: int) -> Samples:
         """`frames` at `sample_rate` of `zero`, a noise `floor`, or a background's stretch."""
+        ...
+
+    def phrase(self, pool: str, sample_rate: int) -> PoolPhrase:
+        """A random phrase of an insert pool at `sample_rate`, noted as `insert_id`."""
+        ...
+
+    @property
+    def reference(self) -> str | None:
+        """The clip's gold transcript so far: its phrase's, until an operation changes it."""
+        ...
+
+    def set_reference(self, text: str | None) -> None:
+        """Replace the clip's gold transcript; None when it is no longer known."""
         ...
 
 
@@ -240,6 +291,10 @@ class Operation(_Model):
 
     def backgrounds(self) -> list[str]:
         """Names of the recipe backgrounds this operation draws from, checked at load."""
+        return []
+
+    def inserts(self) -> list[str]:
+        """Names of the recipe insert pools this operation draws from, checked at load."""
         return []
 
 
@@ -455,6 +510,51 @@ class Split(Operation):
         return ops.split(clip, seconds, self.overlap)
 
 
+@register_op("insert")
+class Insert(Operation):
+    """Put a phrase in another language into the speech, as when a caller switches language.
+
+    `at` is where: `start` and `end` join the phrase before or after the speech, with
+    `gap` seconds of digital silence between; `middle` cuts the speech in two between
+    words and puts the phrase in the cut, with `gap` on both sides. The inserted phrase
+    is brought to the RMS level of the speech, so its loudness does not give it away.
+    """
+
+    pool: str
+    at: Literal["start", "middle", "end"]
+    gap: Range = (0.2, 0.6)
+
+    def apply(self, clip: Clip, ctx: OpContext) -> Clip:
+        """Draw a phrase and a gap, put the phrase in, and record what went where.
+
+        The transcript is the two joined in order at the start or end. In the middle it
+        becomes unknown (None): the clip's speech spans say where words are, not which
+        words, so its transcript cannot be cut at the same point.
+        """
+        phrase = ctx.phrase(self.pool, clip.sample_rate)
+        gap = ctx.value("insert_gap", self.gap, 3)
+        if self.at == "start":
+            at, gaps, text = 0.0, (0.0, gap), _joined(phrase.reference, ctx.reference)
+        elif self.at == "end":
+            at, gaps, text = clip.seconds, (gap, 0.0), _joined(ctx.reference, phrase.reference)
+        else:
+            at, gaps, text = ops.pause_near_middle(clip), (gap, gap), None
+        ctx.note("insert_language", phrase.language)
+        ctx.note("insert_at", self.at)
+        ctx.note("insert_seconds", round(phrase.clip.seconds, 3))
+        ctx.set_reference(text)
+        return ops.insert(clip, phrase.clip, at, gaps, phrase.language)
+
+    def inserts(self) -> list[str]:
+        """The insert pool the phrase comes from."""
+        return [self.pool]
+
+
+def _joined(first: str | None, second: str | None) -> str | None:
+    """Two transcripts in order, or None if either is unknown."""
+    return None if first is None or second is None else f"{first} {second}"
+
+
 def _unwrap_op(value: Any) -> Operation:
     """Turn the YAML form `{mix: {...}}` or `{resample: 8000}` into a registered operation.
 
@@ -485,12 +585,15 @@ class Condition(_Model):
         speech: `all` corrupts every source phrase; `none` makes clips without speech,
             which must then start with `generate`.
         count: Number of clips for a `none` condition.
+        languages: Only phrases in these languages get this condition (English inserted
+            into English speech is no switch); all phrases when not set.
         ops: Operations applied in order.
     """
 
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     speech: Literal["all", "none"] = "all"
     count: int | None = Field(default=None, ge=1)
+    languages: list[str] | None = Field(default=None, min_length=1)
     ops: list[Operation] = Field(default_factory=list)
 
     @field_validator("ops", mode="before")
@@ -513,6 +616,8 @@ class Condition(_Model):
                 raise ValueError("an operation that makes a clip can only be the first one")
         elif any(starts) or self.count is not None:
             raise ValueError("generate and count are only for speech: none")
+        if self.speech == "none" and self.languages is not None:
+            raise ValueError("languages picks phrases, so it needs speech: all")
         return self
 
 
@@ -529,6 +634,7 @@ class Recipe(_Model):
             `mono` averages them. Backgrounds are always mono and go on every channel.
         speech: Sources of the phrases that every speech condition corrupts.
         backgrounds: Background pools by name, referred to by `mix`, `pad` and `generate`.
+        inserts: Pools of phrases in other languages by name, referred to by `insert`.
         conditions: The corruptions; names must be unique.
         plugins: Python modules with your own operations, imported by `load_recipe`
             before the conditions are read. Kept here so `sources.json` says which
@@ -542,6 +648,7 @@ class Recipe(_Model):
     channels: Literal["keep", "mono"] = "keep"
     speech: list[SpeechInput] = Field(min_length=1)
     backgrounds: dict[str, Background] = Field(default_factory=dict)
+    inserts: dict[str, InsertPool] = Field(default_factory=dict)
     conditions: list[Condition] = Field(min_length=1)
 
     @field_validator("backgrounds")
@@ -555,7 +662,7 @@ class Recipe(_Model):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        """Check that condition names are unique and every background an operation uses exists."""
+        """Check that condition names are unique and every pool an operation uses exists."""
         names = [condition.name for condition in self.conditions]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
@@ -566,6 +673,11 @@ class Recipe(_Model):
                     if background not in self.backgrounds:
                         raise ValueError(
                             f"condition {condition.name!r} uses unknown background {background!r}"
+                        )
+                for pool in op.inserts():
+                    if pool not in self.inserts:
+                        raise ValueError(
+                            f"condition {condition.name!r} uses unknown insert pool {pool!r}"
                         )
         return self
 

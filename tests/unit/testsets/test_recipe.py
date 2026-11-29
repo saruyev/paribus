@@ -11,6 +11,7 @@ from testsets.recipe import (
     Bleed,
     Codec,
     Generate,
+    Insert,
     Mix,
     Operation,
     Pad,
@@ -21,6 +22,7 @@ from testsets.recipe import (
 
 _SPEECH = {"source": {"type": "folder", "root": "speech", "license": "CC-BY-4.0"}, "take": 5}
 _BACKGROUNDS = {"music": {"source": {"type": "folder", "root": "music", "license": "CC-BY-3.0"}}}
+_ENGLISH = {"source": {"type": "folder", "root": "en", "license": "CC-BY-4.0"}, "duration": [1, 6]}
 
 
 def _recipe(tmp_path: Path, **overrides: Any) -> Path:
@@ -113,12 +115,52 @@ def test_a_no_speech_condition_starts_with_generate(tmp_path: Path) -> None:
         ({"name": "x", "ops": [{"codec": {"name": "pcm_mulaw", "bitrate": 8000}}]}, "opus only"),
         ({"name": "x y"}, "pattern"),
         ({"name": "x", "ops": [{"split": {"seconds": [1, 5], "overlap": 1}}]}, "overlap below"),
+        (
+            {"name": "x", "ops": [{"insert": {"pool": "french", "at": "start"}}]},
+            "unknown insert pool 'french'",
+        ),
+        ({"name": "x", "ops": [{"insert": {"pool": "english", "at": "after"}}]}, "start"),
+        ({"name": "x", "languages": []}, "at least 1"),
+        (
+            {
+                "name": "x",
+                "speech": "none",
+                "count": 2,
+                "languages": ["fr"],
+                "ops": [{"generate": {"fill": "zero", "seconds": 1}}],
+            },
+            "needs speech: all",
+        ),
     ],
 )
 def test_condition_mistakes_fail(tmp_path: Path, condition: dict[str, Any], message: str) -> None:
     """Each mistake fails at load time with a message that names it."""
     with pytest.raises(ValidationError, match=message):
-        load_recipe(_conditions(tmp_path, condition))
+        load_recipe(_recipe(tmp_path, inserts={"english": _ENGLISH}, conditions=[condition]))
+
+
+def test_an_insert_condition_parses_with_its_pool_and_languages(tmp_path: Path) -> None:
+    """English put into the middle of French and Spanish phrases, from the `english` pool."""
+    condition = {
+        "name": "switch_en_middle",
+        "languages": ["fr", "es"],
+        "ops": [{"insert": {"pool": "english", "at": "middle"}}],
+    }
+
+    recipe = load_recipe(_recipe(tmp_path, inserts={"english": _ENGLISH}, conditions=[condition]))
+
+    (parsed,) = recipe.conditions
+    assert parsed.languages == ["fr", "es"]
+    assert parsed.ops == [Insert(pool="english", at="middle")]
+    assert recipe.inserts["english"].duration == (1, 6)
+
+
+def test_insert_pool_duration_must_be_ordered(tmp_path: Path) -> None:
+    """The insert pool's duration filter is checked like the speech one."""
+    english = {**_ENGLISH, "duration": [6, 1]}
+
+    with pytest.raises(ValidationError, match="duration"):
+        load_recipe(_recipe(tmp_path, inserts={"english": english}))
 
 
 def test_condition_names_must_be_unique(tmp_path: Path) -> None:

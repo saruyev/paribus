@@ -349,3 +349,71 @@ def test_bleed_leaves_mono_alone() -> None:
     """A mono clip has no other channel to leak from."""
     clip = _speech()
     assert ops.bleed(clip, -10.0) is clip
+
+
+def test_insert_in_the_middle_moves_the_rest_and_records_the_switch() -> None:
+    """2 s of French, 1 s of English at 1 s with 0.5 s silence on both sides."""
+    french, english = _speech(2.0), _speech(1.0)
+
+    mixed = ops.insert(french, english, at=1.0, gaps=(0.5, 0.5), language="en")
+
+    assert mixed.seconds == pytest.approx(4.0)
+    assert mixed.speech == [[(0.0, 1.0), (1.5, 2.5), (3.0, 4.0)]]
+    assert mixed.inserts == ((1.5, 2.5, "en"),)
+
+
+def test_insert_at_the_start_and_end_keeps_the_clip_on_one_side() -> None:
+    """At 0 only the gap after the phrase is used; at the end only the one before."""
+    clip = _speech(2.0)
+
+    first = ops.insert(clip, _speech(1.0), at=0.0, gaps=(0.0, 0.5), language="en")
+    last = ops.insert(clip, _speech(1.0), at=clip.seconds, gaps=(0.5, 0.0), language="en")
+
+    assert first.speech == [[(0.0, 1.0), (1.5, 3.5)]] and first.inserts == ((0.0, 1.0, "en"),)
+    assert last.speech == [[(0.0, 2.0), (2.5, 3.5)]] and last.inserts == ((2.5, 3.5, "en"),)
+
+
+def test_insert_brings_the_phrase_to_the_speech_level() -> None:
+    """A phrase ten times louder comes out as loud as the speech around it."""
+    loud = Clip(_tone(1.0, level=1.0)[None, :], _RATE, [[(0.0, 1.0)]])
+
+    mixed = ops.insert(_speech(1.0), loud, at=1.0, gaps=(0.0, 0.0), language="en")
+
+    assert _rms(mixed.samples[0, _RATE:]) == pytest.approx(_rms(mixed.samples[0, :_RATE]), rel=1e-3)
+
+
+def test_inserts_move_with_pad_and_are_cut_by_split() -> None:
+    """Padding shifts the English stretch; a 2 s window keeps its own part of it."""
+    mixed = ops.insert(_speech(2.0), _speech(1.0), at=1.0, gaps=(0.0, 0.0), language="en")
+
+    padded = ops.pad(mixed, ops.zeros(_RATE), ops.zeros(0))
+    pieces = ops.split(padded, 2.0)
+
+    assert padded.inserts == ((2.0, 3.0, "en"),)
+    assert [piece.inserts for piece in pieces] == [(), ((0.0, 1.0, "en"),)]
+
+
+def test_insert_refuses_a_stereo_phrase_and_a_point_outside_the_clip() -> None:
+    """The phrase is mono like a fill; `at` must fall inside the clip."""
+    stereo = Clip(np.zeros((2, _RATE), dtype=np.float32), _RATE, [[(0.0, 1.0)]])
+
+    with pytest.raises(ValueError, match="mono phrase"):
+        ops.insert(_speech(), stereo, at=0.5, gaps=(0.0, 0.0), language="en")
+    with pytest.raises(ValueError, match="outside"):
+        ops.insert(_speech(), _speech(), at=2.0, gaps=(0.0, 0.0), language="en")
+
+
+def test_pause_near_middle_takes_the_longest_gap_between_words() -> None:
+    """Aligned words: the cut goes in the middle of the widest pause in the middle third."""
+    clip = Clip(np.zeros((1, 9 * _RATE), dtype=np.float32), _RATE, [[(0, 3), (3.2, 4), (5, 9)]])
+
+    assert ops.pause_near_middle(clip) == pytest.approx(4.5)
+
+
+def test_pause_near_middle_finds_the_quiet_stretch_without_alignment() -> None:
+    """One span for the whole phrase: the cut goes where the audio is quietest."""
+    samples = _tone(3.0)
+    samples[int(1.6 * _RATE) : int(1.8 * _RATE)] = 0.0
+    clip = Clip(samples[None, :], _RATE, [[(0.0, 3.0)]])
+
+    assert ops.pause_near_middle(clip) == pytest.approx(1.7, abs=0.06)

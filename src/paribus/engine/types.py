@@ -121,7 +121,8 @@ class SampleRecord(_Frozen):
 
     Optional fields: `language` is the expected language (ISO 639-1), `reference` a gold
     transcript, `output` the pipeline's existing transcript (offline mode),
-    `speech_segments` ground-truth speech spans (synthetic test sets only), and `meta`
+    `speech_segments` ground-truth speech spans and `language_spans` the language of each
+    of them, when a clip switches language (synthetic test sets only), and `meta`
     flat user metadata that slice search can use as features. Duration, sample rate and
     content hash are not stored; they are computed from the audio when it is loaded.
     """
@@ -135,6 +136,7 @@ class SampleRecord(_Frozen):
     reference: str | None = None
     output: Transcript | None = None
     speech_segments: list[tuple[float, float]] | None = None
+    language_spans: list[tuple[float, float, str]] | None = None
     meta: dict[str, MetaValue] = Field(default_factory=dict)
 
     @field_validator("language")
@@ -152,6 +154,18 @@ class SampleRecord(_Frozen):
         for start, end in value or []:
             _check_span(start, end)
         return value
+
+    @field_validator("language_spans")
+    @classmethod
+    def _language_spans(
+        cls, value: list[tuple[float, float, str]] | None
+    ) -> list[tuple[float, float, str]] | None:
+        """Check every span and normalize its language like `language`."""
+        if value is None:
+            return None
+        for start, end, _ in value:
+            _check_span(start, end)
+        return [(start, end, normalize_language(code)) for start, end, code in value]
 
     @model_validator(mode="after")
     def _offset_needs_group(self) -> Self:

@@ -36,6 +36,8 @@ from testsets.recipe import (
     Concat,
     Condition,
     Dialogue,
+    InsertPool,
+    PoolPhrase,
     Range,
     Recipe,
     SpeechInput,
@@ -122,6 +124,34 @@ class Pool:
         return clip_id, self._resampled[key]
 
 
+@dataclass(frozen=True)
+class PhrasePool:
+    """Phrases of one recipe insert pool, decoded once.
+
+    Attributes:
+        phrases: The pool's phrases, mono, at the recipe's rate or each file's own.
+        used: How many built clips took each phrase, for `sources.json`.
+    """
+
+    phrases: list[PoolPhrase]
+    used: Counter[str] = field(default_factory=Counter)
+    _resampled: dict[tuple[str, int], Clip] = field(default_factory=dict, init=False, repr=False)
+
+    def pick(self, rng: np.random.Generator, sample_rate: int) -> PoolPhrase:
+        """Choose one phrase at random, count it as used, return it at `sample_rate`.
+
+        A phrase is resampled once per rate and kept, as in `Pool.pick`.
+        """
+        phrase = self.phrases[int(rng.integers(len(self.phrases)))]
+        self.used[phrase.id] += 1
+        if phrase.clip.sample_rate == sample_rate:
+            return phrase
+        key = (phrase.id, sample_rate)
+        if key not in self._resampled:
+            self._resampled[key] = ops.resample(phrase.clip, sample_rate)
+        return replace(phrase, clip=self._resampled[key])
+
+
 @dataclass
 class _Context:
     """The `OpContext` of one clip: its generator, its `meta`, and the build's fills.
@@ -134,12 +164,16 @@ class _Context:
         meta: What the clip's operations drew and noted.
         sample_rate: Rate of clips made from nothing (`OpContext.sample_rate`).
         pools: Decoded backgrounds by name, for `fill`.
+        phrases: Decoded insert pools by name, for `phrase`.
+        reference: The clip's gold transcript, as operations leave it.
     """
 
     rng: np.random.Generator
     meta: dict[str, MetaValue]
     sample_rate: int
     pools: Mapping[str, Pool]
+    phrases: Mapping[str, PhrasePool] = field(default_factory=dict)
+    reference: str | None = None
 
     def value(self, key: str, setting: Range, digits: int) -> float:
         """Draw a setting (fixed or a range), record it rounded under `key`, return it."""
@@ -169,6 +203,16 @@ class _Context:
         self.note("background_id", background_id)
         return ops.excerpt(samples, frames, self.rng) if frames else ops.zeros(0)
 
+    def phrase(self, pool: str, sample_rate: int) -> PoolPhrase:
+        """Pick a phrase of an insert pool at `sample_rate` and note its id."""
+        phrase = self.phrases[pool].pick(self.rng, sample_rate)
+        self.note("insert_id", phrase.id)
+        return phrase
+
+    def set_reference(self, text: str | None) -> None:
+        """Replace the clip's gold transcript."""
+        self.reference = text
+
 
 @dataclass(frozen=True)
 class _Made:
@@ -179,6 +223,7 @@ class _Made:
     phrase: Phrase | None
     clip: Clip
     meta: dict[str, MetaValue]
+    reference: str | None
     copy: Path | None = None
     part: int | None = None  # the piece's number, in a condition that splits
 
@@ -200,7 +245,11 @@ def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
         name: _load_pool(background, _fixed_rate(recipe))
         for name, background in recipe.backgrounds.items()
     }
-    run = _Build(recipe, pools)
+    inserts = {
+        name: _load_phrase_pool(name, insert, _fixed_rate(recipe))
+        for name, insert in recipe.inserts.items()
+    }
+    run = _Build(recipe, pools, inserts)
     records = [
         record
         for condition in recipe.conditions
@@ -544,6 +593,24 @@ def _length(parts: list[tuple[float, Phrase]]) -> float:
     return sum(gap + phrase.clip.seconds for gap, phrase in parts)
 
 
+def _load_phrase_pool(name: str, insert: InsertPool, sample_rate: int | None) -> PhrasePool:
+    """Decode an insert pool's phrases within its duration filter, as mono.
+
+    Raises:
+        ValueError: If a phrase has no language, or no phrase is left.
+    """
+    speech = SpeechInput(source=insert.source, take=1, duration=insert.duration)
+    phrases = []
+    for candidate in _candidates(speech, sample_rate, mono=True):
+        if candidate.language is None:
+            raise ValueError(f"insert pool {name!r}: {candidate.key} has no language")
+        clip = candidate.clip
+        phrases.append(PoolPhrase(candidate.key, clip, candidate.language, candidate.reference))
+    if not phrases:
+        raise ValueError(f"insert pool {name!r} has no phrase within its duration filter")
+    return PhrasePool(phrases)
+
+
 def _load_pool(background: Background, sample_rate: int | None) -> Pool:
     """Decode a background's clips, keeping only those whose license is allowed.
 
@@ -579,10 +646,12 @@ class _Build:
     Attributes:
         recipe: The recipe being built.
         pools: Decoded background clips by background name; they count their own use.
+        inserts: Decoded insert pools by name; they count their own use too.
     """
 
     recipe: Recipe
     pools: Mapping[str, Pool]
+    inserts: Mapping[str, PhrasePool] = field(default_factory=dict)
 
     def clips(self, condition: Condition, phrases: list[Phrase]) -> list[_Made]:
         """Make every clip of one condition: one per phrase, or `count` without speech."""
@@ -591,19 +660,34 @@ class _Build:
             assert condition.count is not None  # guaranteed by Condition's validator
             starts = [(None, None)] * condition.count
         else:
-            starts = [(phrase, phrase.clip) for phrase in phrases]
+            starts = [
+                (phrase, phrase.clip)
+                for phrase in phrases
+                if condition.languages is None or phrase.language in condition.languages
+            ]
         salt = zlib.crc32(condition.name.encode())
         made_rate = _fixed_rate(self.recipe) or _DEFAULT_RATE
         grouped = any(op.splits for op in condition.ops)
         made = []
         for number, (phrase, clip) in enumerate(starts):
             rng = np.random.default_rng([self.recipe.seed, salt, number])
-            ctx = _Context(rng, {"condition": condition.name}, made_rate, self.pools)
+            reference = phrase.reference if phrase is not None else None
+            meta: dict[str, MetaValue] = {"condition": condition.name}
+            ctx = _Context(rng, meta, made_rate, self.pools, self.inserts, reference)
             copy = phrase.origin if phrase is not None and not condition.ops else None
             for part, (piece, piece_ctx) in enumerate(self.run(condition, clip, ctx)):
                 piece_part = part if grouped else None
                 made.append(
-                    _Made(condition, number, phrase, piece, piece_ctx.meta, copy, piece_part)
+                    _Made(
+                        condition,
+                        number,
+                        phrase,
+                        piece,
+                        piece_ctx.meta,
+                        piece_ctx.reference,
+                        copy,
+                        piece_part,
+                    )
                 )
         return made
 
@@ -658,8 +742,9 @@ def _write_clip(root: Path, made: _Made) -> list[SampleRecord]:
         id=f"{made.condition.name}/{name}",
         audio=relative,
         language=phrase.language if phrase else None,
-        reference=phrase.reference if phrase else None,
+        reference=made.reference,
         speech_segments=_rounded(made.clip.speech[0]) if not made.clip.per_channel else None,
+        language_spans=_language_spans(made.clip, phrase.language) if phrase else None,
         group_id=group_id,
         offset=offset,
         meta=meta,
@@ -687,6 +772,27 @@ def _voice_fields(record: SampleRecord, voices: tuple[Voice, ...], channel: int)
         return {}
     voice = voices[channel]
     return {"reference": voice.reference, "meta": {**record.meta, "speaker": voice.speaker}}
+
+
+def _language_spans(clip: Clip, language: str | None) -> list[tuple[float, float, str]] | None:
+    """Each speech span with its language, for a clip with inserts; None for any other.
+
+    A span inside an insert is in the insert's language, any other is in the phrase's.
+    `insert` refuses clips with speech per channel, so the one list is the truth.
+
+    Raises:
+        ValueError: If the phrase has no language, so the rest of the speech has none.
+    """
+    if not clip.inserts:
+        return None
+    if language is None:
+        raise ValueError("a clip with inserts needs its phrase's language")
+    spans = []
+    for start, end in _rounded(clip.speech[0]):
+        middle = (start + end) / 2
+        inside = [code for low, high, code in clip.inserts if low <= middle <= high]
+        spans.append((start, end, inside[0] if inside else language))
+    return spans
 
 
 def _rounded(spans: list[Span]) -> list[Span]:
@@ -730,6 +836,16 @@ def _write_sources(path: Path, run: _Build) -> None:
                 "source": background.source,
                 "clips_in_pool_by_license": dict(sorted(pool.licenses.items())),
                 "clips_used": pool.used.total(),
+            }
+        )
+    for name, insert in recipe.inserts.items():
+        phrase_pool = run.inserts[name]
+        inputs.append(
+            {
+                "role": f"insert:{name}",
+                "source": insert.source,
+                "phrases_in_pool": len(phrase_pool.phrases),
+                "phrases_used": phrase_pool.used.total(),
             }
         )
     document = {
