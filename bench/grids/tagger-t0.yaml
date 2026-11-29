@@ -8,4 +8,4 @@ scoring: {baseline: clean, margin: 0.1, threshold: 0.5}
 taggers:
   - {type: efficientat, name: efficientat-mn10}
   - {type: efficientat, name: efficientat-mn10-mean, pool: mean}
-  - {type: ast, name: ast, revision: null}  # pinned to a commit sha before the run
+  - {type: ast, name: ast, revision: f826b80d28226b62986cc218e5cec390b1096902}  # pinned 2026-11-29
