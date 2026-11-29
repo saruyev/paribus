@@ -23,7 +23,7 @@ import numpy.typing as npt
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from paribus.engine.audio import AudioData, Samples, per_channel
+from paribus.engine.audio import AudioData, Samples, per_channel, windows
 from paribus.engine.registry import Registry
 
 # Group name -> probability for one channel, e.g. {"music": 0.93, "speech": 0.99}.
@@ -156,19 +156,6 @@ class EfficientAtConfig(TaggerConfig):
     )
     batch_size: int = Field(default=8, ge=1)
     threads: int = Field(default=1, ge=1)
-
-
-def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
-    """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
-
-    The last window is padded with zeros, so a clip shorter than one window still gives
-    one window, and no audio at the end is dropped.
-    """
-    size = max(1, round(window_s * sample_rate))
-    count = max(1, -(-samples.shape[0] // size))
-    padded = np.zeros(count * size, dtype=np.float32)
-    padded[: samples.shape[0]] = samples
-    return padded.reshape(count, size)
 
 
 def group_scores(

@@ -1,4 +1,4 @@
-"""Tests for paribus.engine.features.tagger: windows, groups, pooling and the registry."""
+"""Tests for paribus.engine.features.tagger: groups, pooling and the registry."""
 
 import numpy as np
 import pytest
@@ -15,25 +15,10 @@ from paribus.engine.features.tagger import (
     register_tagger,
     tag_channels,
     window_channels,
-    windows,
 )
 
 _LABELS = ["Speech", "Music", "Guitar", "Static"]
 _GROUPS = {"speech": ["Speech"], "music": ["Music", "Guitar"], "noise": ["Static"]}
-
-
-def test_windows_pad_the_last_one_with_zeros() -> None:
-    """2.5 s at 2 Hz in 1 s windows is three windows, the last half silence."""
-    samples = np.arange(1, 6, dtype=np.float32)
-
-    cut = windows(samples, sample_rate=2, window_s=1.0)
-
-    assert cut.tolist() == [[1, 2], [3, 4], [5, 0]]
-
-
-def test_a_clip_shorter_than_a_window_is_one_window() -> None:
-    """A short clip is still scored, padded to the model's window."""
-    assert windows(np.ones(3, dtype=np.float32), sample_rate=10, window_s=1.0).shape == (1, 10)
 
 
 def test_a_group_scores_its_most_likely_class() -> None:
