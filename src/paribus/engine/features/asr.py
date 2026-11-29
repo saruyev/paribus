@@ -61,6 +61,10 @@ class Asr(Protocol):
         """Return every setting actually applied, the framework's own defaults included."""
         ...
 
+    def close(self) -> None:
+        """Free the model (its weights, GPU memory); it cannot transcribe afterwards."""
+        ...
+
 
 class AsrConfig(BaseModel):
     """Settings every ASR model has.
@@ -144,3 +148,8 @@ def build_asr(raw: Mapping[str, Any]) -> Asr:
         ValidationError: If the settings do not match the type's config.
     """
     return ASRS.build(raw)
+
+
+# The built-in types register themselves on import, the way a user's plugin does; none of
+# them imports its framework until a model is built.
+from paribus.engine.features import faster_whisper_asr  # noqa: E402, F401

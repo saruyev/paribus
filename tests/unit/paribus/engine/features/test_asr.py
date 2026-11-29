@@ -55,6 +55,9 @@ class _Echo:
         """The options as given, and a default of its own."""
         return {"beam_size": 1} | self._config.options
 
+    def close(self) -> None:
+        """Nothing to free."""
+
     def _one(self, samples: Samples, language: str | None) -> Transcript:
         """One channel: its frame count and the language asked for."""
         return Transcript(text=f"{samples.shape[0]} {language or 'auto'}")

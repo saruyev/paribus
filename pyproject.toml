@@ -51,6 +51,10 @@ lid = [
     "speechbrain>=1.1",
     # speechbrain needs torch and torchaudio; their builds are chosen by the extras below.
 ]
+# ASR runtimes, one extra each: the framework is part of what a grid compares.
+faster-whisper = [
+    "faster-whisper>=1.2",
+]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
 # A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
@@ -92,7 +96,7 @@ packages = ["paribus", "testsets", "bench"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
