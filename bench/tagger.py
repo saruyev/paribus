@@ -199,6 +199,7 @@ def run_clip(set_name: str, record: SampleRecord, run: _Run, out: Any) -> None:
             )
             run.tagged.append(Tagged(set_name, label, how, clip, audio.duration, elapsed))
         out.write(json.dumps(_clip_line(record, label, channels, run.tagged[-1])) + "\n")
+        out.flush()  # so a long run\'s progress shows in the file as it goes
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:
