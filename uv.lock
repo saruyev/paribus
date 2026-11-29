@@ -2665,6 +2665,9 @@ vad = [
     { name = "silero-vad" },
     { name = "webrtcvad-wheels" },
 ]
+whisper-transformers = [
+    { name = "transformers" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2705,10 +2708,11 @@ requires-dist = [
     { name = "torchaudio", marker = "sys_platform == 'darwin' and extra == 'cpu'", specifier = ">=2.9" },
     { name = "torchaudio", marker = "sys_platform != 'darwin' and extra == 'cpu'", specifier = ">=2.9", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "paribus", extra = "cpu" } },
     { name = "transformers", marker = "extra == 'tagger'", specifier = ">=5.24" },
+    { name = "transformers", marker = "extra == 'whisper-transformers'", specifier = ">=5.24" },
     { name = "typer", specifier = ">=0.29.3" },
     { name = "webrtcvad-wheels", marker = "extra == 'vad'", specifier = ">=2.0.14" },
 ]
-provides-extras = ["report", "tracing", "keychain", "hf", "vad", "tagger", "lid", "faster-whisper", "cpu"]
+provides-extras = ["report", "tracing", "keychain", "hf", "vad", "tagger", "lid", "faster-whisper", "whisper-transformers", "cpu"]
 
 [package.metadata.requires-dev]
 dev = [
