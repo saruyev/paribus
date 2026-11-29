@@ -89,14 +89,17 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PLR0913"]  # PLR0913: at most 5 arguments
 
+[tool.ruff.lint.isort]
+known-first-party = ["paribus_sidecar"]  # the sidecar SDK, in sidecars/sdk
+
 [tool.ruff.lint.per-file-ignores]
 "src/paribus/engine/features/vendor/**" = ["PLR0913"]  # the author's signatures, kept as they are
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = "src:."
-packages = ["paribus", "testsets", "bench"]
+mypy_path = "src:.:sidecars/sdk/src"
+packages = ["paribus", "testsets", "bench", "paribus_sidecar"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
@@ -110,8 +113,9 @@ disallow_any_generics = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The repository root, so tests can import `testsets` and `bench`, which live outside src/.
-pythonpath = ["."]
+# The repository root, so tests can import `testsets` and `bench`, which live outside src/,
+# and the sidecar SDK, which is its own package.
+pythonpath = [".", "sidecars/sdk/src"]
 addopts = "--import-mode=importlib"
 markers = ["integration: needs more than unit scope"]
 filterwarnings = [

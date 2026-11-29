@@ -260,13 +260,15 @@ class MyAsr:
 
     def __init__(self, config: MyConfig) -> None:
         self._config = config
-        self._model = load_my_model(config.model)   # load once, here: only transcribe is timed
+        self._model = load_my_model(config.model)  # load once, here: only transcribe is timed
 
     @property
-    def languages(self): return self._config.languages
+    def languages(self):
+        return self._config.languages
 
     @property
-    def forces_language(self) -> bool: return True
+    def forces_language(self) -> bool:
+        return True
 
     def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]:
         check_language(self, language)
@@ -276,9 +278,14 @@ class MyAsr:
         text, detected = self._model.run(samples, language)
         return Transcript(text=text, language=detected)
 
-    def runtime(self) -> dict[str, str]: return {"framework": "mine", "version": "1.0"}
-    def settings(self) -> dict[str, Any]: return {"model": self._config.model}
-    def close(self) -> None: self._model = None
+    def runtime(self) -> dict[str, str]:
+        return {"framework": "mine", "version": "1.0"}
+
+    def settings(self) -> dict[str, Any]:
+        return {"model": self._config.model}
+
+    def close(self) -> None:
+        self._model = None
 
 
 register_asr("my-asr", MyConfig, MyAsr)

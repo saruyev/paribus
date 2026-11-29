@@ -155,6 +155,9 @@ class SidecarProcess:
     def _gone(self) -> RuntimeError:
         """The error for a sidecar that cannot answer any more, pointing at its log."""
         code = self._process.poll()
+        if code is None:  # its output just ended, so it is exiting: wait for the code
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                code = self._process.wait(timeout=1.0)
         state = "is not answering" if code is None else f"exited with code {code}"
         return RuntimeError(f"the sidecar {state}; its log is {self.log}")
 
