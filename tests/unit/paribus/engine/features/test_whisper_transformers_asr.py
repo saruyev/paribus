@@ -12,6 +12,7 @@ from paribus.engine.features.whisper_transformers_asr import (
     Piece,
     WhisperTransformersAsr,
     WhisperTransformersConfig,
+    decoded_pieces,
 )
 
 
@@ -24,7 +25,8 @@ def _asr(**fields: object) -> tuple[WhisperTransformersAsr, list[tuple[int, str 
         calls.append((samples.shape[0], language))
         return [(0.0, 1.0, " Hola "), (1.0, None, " mundo"), (1.5, 1.6, "  ")]
 
-    loaded = Loaded(decode, {"framework": "transformers"}, {"num_beams": 1, "max_length": 448})
+    defaults = {"num_beams": None, "temperature": None, "max_length": 448}
+    loaded = Loaded(decode, {"framework": "transformers"}, defaults)
     config = WhisperTransformersConfig.model_validate(fields)
     return WhisperTransformersAsr(config, loaded), calls
 
@@ -77,3 +79,20 @@ def test_without_transformers_the_error_names_the_extra(monkeypatch: pytest.Monk
     monkeypatch.setitem(sys.modules, "transformers", None)
     with pytest.raises(ImportError, match="paribus\\[whisper-transformers\\]"):
         build_asr({"type": "whisper-transformers"})
+
+
+def test_decoded_offsets_become_pieces_and_no_timestamps_one_open_piece() -> None:
+    """The shape transformers 5.24 `decode` gives for one sequence, with and without times."""
+    timed = {"text": " a b", "offsets": [{"text": " a", "timestamp": (0.0, 1.2)}]}
+    assert decoded_pieces(timed) == [(0.0, 1.2, " a")]
+    assert decoded_pieces({"text": " a b", "offsets": []}) == [(0.0, None, " a b")]
+
+
+def test_settings_report_effective_values_not_the_config_s_nones() -> None:
+    """None in the generation config is greedy decoding at temperature 0, with timestamps;
+    the pipeline's stride defaults to a sixth of the chunk."""
+    asr, _ = _asr(long_form="chunked")
+    settings = asr.settings()
+    assert (settings["num_beams"], settings["temperature"]) == (1, 0.0)
+    assert settings["return_timestamps"] is True
+    assert settings["stride_length_s"] == pytest.approx(5.0)

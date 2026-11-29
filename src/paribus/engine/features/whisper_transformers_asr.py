@@ -39,6 +39,10 @@ type Piece = tuple[float, float | None, str]
 type Decode = Callable[[Samples, str | None], list[Piece]]
 
 
+# What transformers does when the generation config leaves a value None.
+_WHEN_UNSET: dict[str, Any] = {"num_beams": 1, "temperature": 0.0, "do_sample": False}
+
+
 class WhisperTransformersConfig(AsrConfig):
     """Settings of Whisper on transformers; None leaves a value to the model's own
     generation config, which is what transformers does by default.
@@ -139,16 +143,29 @@ class WhisperTransformersAsr:
         return dict(self._open().runtime)
 
     def settings(self) -> dict[str, Any]:
-        """The model's generation config, overridden by what this config sets."""
+        """What decoding actually used: the model's generation config, what transformers
+        does when that config says nothing, what this adapter always sets, and the fields.
+
+        A None in the generation config is not a setting; it means "greedy, no
+        fallback", so the effective value is reported instead.
+        """
         config = self._config
-        reading: dict[str, Any] = {"long_form": config.long_form, "dtype": config.dtype}
+        reading: dict[str, Any] = {
+            "long_form": config.long_form,
+            "dtype": config.dtype,
+            "task": "transcribe",
+            "return_timestamps": True,
+        }
         if config.long_form == "chunked":
+            stride = config.stride_length_s
             reading |= {
                 "chunk_length_s": config.chunk_length_s,
-                "stride_length_s": config.stride_length_s,
+                "stride_length_s": config.chunk_length_s / 6 if stride is None else stride,
                 "batch_size": config.batch_size,
             }
-        return self._open().defaults | reading | config.generation()
+        defaults = self._open().defaults
+        unset = {key: value for key, value in _WHEN_UNSET.items() if defaults.get(key) is None}
+        return defaults | unset | reading | config.generation()
 
     def close(self) -> None:
         """Drop the model, so its weights are freed before the next model loads."""
@@ -247,11 +264,9 @@ def _sequential(config: WhisperTransformersConfig, model: Any, processor: Any) -
                 return_timestamps=True,
                 **config.generation(),
             )
-        [decoded] = processor.batch_decode(ids, skip_special_tokens=True, output_offsets=True)
-        return [
-            (float(offset["timestamp"][0]), _end(offset["timestamp"][1]), offset["text"])
-            for offset in decoded["offsets"]
-        ]
+        return decoded_pieces(
+            processor.tokenizer.decode(ids[0], skip_special_tokens=True, output_offsets=True)
+        )
 
     return decode
 
@@ -287,6 +302,22 @@ def _chunked(config: WhisperTransformersConfig, model: Any, processor: Any) -> D
         ]
 
     return decode
+
+
+def decoded_pieces(decoded: dict[str, Any]) -> list[Piece]:
+    """Turn one decoded sequence into pieces: its timestamped offsets, or all its text.
+
+    `decode` gives `{"text": ..., "offsets": [...]}` for one sequence (`batch_decode`
+    gives the same dict with lists, which is why one sequence is decoded at a time).
+    Whisper may give no timestamps at all; then the whole text is one open piece.
+    """
+    offsets = decoded.get("offsets") or []
+    if not offsets:
+        return [(0.0, None, str(decoded.get("text", "")))]
+    return [
+        (float(offset["timestamp"][0]), _end(offset["timestamp"][1]), str(offset["text"]))
+        for offset in offsets
+    ]
 
 
 def _end(value: Any) -> float | None:
