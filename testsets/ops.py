@@ -11,12 +11,17 @@ speaker per channel, "speech on the left" and "speech on the right" are differen
 A clip has either one list of spans per channel, or a single list that holds for the
 clip as a whole (a stereo file whose source gave one truth for the file).
 
+A clip may also hold stretches in another language (`inserts`, from `insert`), so the
+LID benchmark knows where the language changes; the operations that move or cut time
+keep them true like the speech spans.
+
 A clip has one or more channels, shaped (channels, frames). Fills (silence, a noise
 floor, a background stretch) are mono, shaped (frames,), and the operations that add
 them put the same fill on every channel.
 """
 
 import io
+import itertools
 from dataclasses import dataclass, replace
 
 import av
@@ -28,6 +33,8 @@ type Samples = npt.NDArray[np.float32]
 type Span = tuple[float, float]
 # Speech spans per channel; a single list holds for the whole clip (see the module docs).
 type Speech = list[list[Span]]
+# A stretch in another language: (start, end) in seconds and its language code.
+type Switch = tuple[float, float, str]
 
 # Peak level a mix is scaled down to when it would clip; a little under 1.0 so a later
 # codec or resampler overshoot does not clip either.
@@ -51,12 +58,15 @@ class Clip:
             the clip as a whole; `[[]]` for a clip without speech.
         offset: Where the clip starts, in seconds, in the clip it was cut from by `split`;
             0 for a clip that was not cut. Operations after the cut do not change it.
+        inserts: Stretches inserted in another language, in time order, for the whole
+            clip; every other stretch of speech is in the phrase's own language.
     """
 
     samples: Samples
     sample_rate: int
     speech: Speech
     offset: float = 0.0
+    inserts: tuple[Switch, ...] = ()
 
     def __post_init__(self) -> None:
         """Reject samples that are not (channels, frames), and speech that fits no channels.
@@ -170,7 +180,8 @@ def pad(clip: Clip, before: Samples, after: Samples) -> Clip:
     shift = before.shape[0] / clip.sample_rate
     parts = [_on_channels(before, clip.channels), clip.samples, _on_channels(after, clip.channels)]
     samples = np.concatenate(parts, axis=1).astype(np.float32)
-    return replace(clip, samples=samples, speech=_shift(clip.speech, shift))
+    inserts = _shift_inserts(clip.inserts, shift)
+    return replace(clip, samples=samples, speech=_shift(clip.speech, shift), inserts=inserts)
 
 
 def join(first: Clip, silence: Samples, second: Clip) -> Clip:
@@ -193,7 +204,8 @@ def join(first: Clip, silence: Samples, second: Clip) -> Clip:
     if len(ours) != len(theirs):  # one is per channel: spread the other on every channel
         ours, theirs = _spread(ours, first.channels), _spread(theirs, first.channels)
     speech = [[*a, *b] for a, b in zip(ours, theirs, strict=True)]
-    return replace(first, samples=samples, speech=speech)
+    inserts = (*first.inserts, *_shift_inserts(second.inserts, shift))
+    return replace(first, samples=samples, speech=speech, inserts=inserts)
 
 
 def lay(turns: list[tuple[int, float, Clip]], channels: int, sample_rate: int) -> Clip:
@@ -204,13 +216,16 @@ def lay(turns: list[tuple[int, float, Clip]], channels: int, sample_rate: int) -
     they start. Turns on different channels may overlap in time (an interruption).
 
     Raises:
-        ValueError: If a turn is not mono, has another rate, or names a missing channel.
+        ValueError: If a turn is not mono, has another rate, names a missing channel, or
+            holds an insert.
     """
     for channel, _, clip in turns:
         if clip.channels != 1 or clip.sample_rate != sample_rate:
             raise ValueError(f"lay needs mono turns at {sample_rate} Hz")
         if not 0 <= channel < channels:
             raise ValueError(f"turn on channel {channel}, the clip has {channels}")
+        if clip.inserts:
+            raise ValueError("lay does not keep inserts; insert after the dialogue is laid out")
     starts = [round(start * sample_rate) for _, start, _ in turns]
     frames = max(
         (first + clip.frames for first, (_, _, clip) in zip(starts, turns, strict=True)), default=0
@@ -229,7 +244,7 @@ def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
     This is what a pipeline does before sending long audio to a model. Windows are cut
     in whole frames; the last one is shorter if the clip does not divide evenly, and no
     window starts after one that already reached the end. Speech spans are cut to each
-    window and made local to it; `offset` says where the window starts.
+    window and made local to it, and so are inserts; `offset` says where the window starts.
 
     Raises:
         ValueError: If `seconds` is not positive or `overlap` is not below it.
@@ -246,11 +261,98 @@ def split(clip: Clip, seconds: float, overlap: float = 0.0) -> list[Clip]:
         last = min(first + window, clip.frames)
         start, end = first / rate, last / rate
         speech = [_cut(spans, start, end) for spans in clip.speech]
-        piece = Clip(clip.samples[:, first:last].copy(), rate, speech, clip.offset + start)
+        inserts = _cut_inserts(clip.inserts, start, end)
+        samples = clip.samples[:, first:last].copy()
+        piece = Clip(samples, rate, speech, clip.offset + start, inserts)
         pieces.append(piece)
         if last == clip.frames:
             break
     return pieces
+
+
+def insert(clip: Clip, phrase: Clip, at: float, gaps: Span, language: str) -> Clip:
+    """Put a mono `phrase` in `language` into `clip` at `at` seconds, with silence around it.
+
+    `gaps` is (before, after) seconds of digital silence around the phrase: at the start
+    of the clip only `after` makes sense, at the end only `before`. Speech after `at`
+    moves later by everything inserted; a span that `at` falls inside is cut in two. The
+    phrase is brought to the RMS level of the clip's speech first (`match_level`), and
+    its stretch is added to `inserts`.
+
+    Raises:
+        ValueError: If the phrase is not mono at the clip's rate, has no speech, the
+            clip's speech is known per channel, or `at` is outside the clip.
+    """
+    if phrase.channels != 1 or phrase.sample_rate != clip.sample_rate:
+        raise ValueError(f"insert needs a mono phrase at {clip.sample_rate} Hz")
+    if clip.per_channel:
+        raise ValueError("insert needs speech known for the whole clip, not per channel")
+    if not 0 <= at <= clip.seconds:
+        raise ValueError(f"insert at {at} s is outside the {clip.seconds:.3f} s clip")
+    rate = clip.sample_rate
+    cut = round(at * rate)
+    before, after = (zeros(round(gap * rate)) for gap in gaps)
+    level = match_level(phrase, clip)
+    middle = np.concatenate([before, level.samples[0], after])
+    samples = np.concatenate(
+        [clip.samples[:, :cut], _on_channels(middle, clip.channels), clip.samples[:, cut:]],
+        axis=1,
+    )
+    at, start = cut / rate, (cut + before.shape[0]) / rate
+    moved = middle.shape[0] / rate
+    head, tail = _cut(clip.speech[0], 0.0, at), _cut(clip.speech[0], at, clip.seconds)
+    speech = [[*head, *_shift([phrase.speech[0]], start)[0], *_shift([tail], at + moved)[0]]]
+    earlier = _cut_inserts(clip.inserts, 0.0, at)
+    later = _shift_inserts(_cut_inserts(clip.inserts, at, clip.seconds), at + moved)
+    inserts = (*earlier, (start, start + phrase.seconds, language), *later)
+    return replace(
+        clip, samples=_peak_safe(samples.astype(np.float32)), speech=speech, inserts=inserts
+    )
+
+
+def match_level(phrase: Clip, clip: Clip) -> Clip:
+    """Scale `phrase` so its speech has the RMS level of `clip`'s speech.
+
+    Raises:
+        ValueError: If either has no speech, or the phrase's speech is silent.
+    """
+    if not phrase.has_speech or not clip.has_speech:
+        raise ValueError("match_level needs speech in both clips")
+    target = _rms(_speech_parts(clip.samples, union(clip.speech), clip.sample_rate))
+    own = _rms(_speech_parts(phrase.samples, union(phrase.speech), phrase.sample_rate))
+    if own == 0:
+        raise ValueError("the phrase's speech is silent, so no gain matches the level")
+    return replace(phrase, samples=(phrase.samples * (target / own)).astype(np.float32))
+
+
+def pause_near_middle(clip: Clip, window: float = 0.1) -> float:
+    """Where to cut a clip between words, in seconds: a pause in its middle third.
+
+    With word-level speech spans (an aligned source), it is the middle of the longest gap
+    between words in the middle third. With one span for the whole phrase (no
+    alignment), it is the middle of the quietest `window` there, by RMS over all
+    channels, which in read speech is a pause between words.
+
+    Raises:
+        ValueError: If the clip is shorter than three windows.
+    """
+    rate, low, high = clip.sample_rate, clip.seconds / 3, 2 * clip.seconds / 3
+    spans = union(clip.speech)
+    gaps = [
+        (end, start)
+        for (_, end), (start, _) in itertools.pairwise(spans)
+        if low <= (end + start) / 2 <= high
+    ]
+    if gaps:
+        end, start = max(gaps, key=lambda gap: gap[1] - gap[0])
+        return (end + start) / 2
+    size = round(window * rate)
+    if clip.frames < 3 * size:
+        raise ValueError(f"a {clip.seconds:.3f} s clip is too short to find a pause in")
+    first, last = round(low * rate), round(high * rate) - size
+    starts = range(first, max(first, last) + 1, max(1, size // 2))
+    quietest = min(starts, key=lambda frame: _rms(clip.samples[:, frame : frame + size]))
+    return (quietest + size / 2) / rate
 
 
 def generate(fill: Samples, sample_rate: int, channels: int = 1) -> Clip:
@@ -377,6 +479,20 @@ def _spread(speech: Speech, channels: int) -> Speech:
 def _shift(speech: Speech, seconds: float) -> Speech:
     """Move every span of every channel later by `seconds`."""
     return [[(start + seconds, end + seconds) for start, end in spans] for spans in speech]
+
+
+def _shift_inserts(inserts: tuple[Switch, ...], seconds: float) -> tuple[Switch, ...]:
+    """Move every insert later by `seconds`."""
+    return tuple((start + seconds, end + seconds, language) for start, end, language in inserts)
+
+
+def _cut_inserts(inserts: tuple[Switch, ...], start: float, end: float) -> tuple[Switch, ...]:
+    """Keep the parts of `inserts` inside [start, end), made local to `start`."""
+    return tuple(
+        (max(a, start) - start, min(b, end) - start, language)
+        for a, b, language in inserts
+        if min(b, end) > max(a, start)
+    )
 
 
 def _cut(spans: list[Span], start: float, end: float) -> list[Span]:
