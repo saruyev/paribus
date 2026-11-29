@@ -36,6 +36,7 @@ from testsets.recipe import (
     Concat,
     Condition,
     Dialogue,
+    PoolPhrase,
     Range,
     Recipe,
     SpeechInput,
@@ -122,6 +123,34 @@ class Pool:
         return clip_id, self._resampled[key]
 
 
+@dataclass(frozen=True)
+class PhrasePool:
+    """Phrases of one recipe insert pool, decoded once.
+
+    Attributes:
+        phrases: The pool's phrases, mono, at the recipe's rate or each file's own.
+        used: How many built clips took each phrase, for `sources.json`.
+    """
+
+    phrases: list[PoolPhrase]
+    used: Counter[str] = field(default_factory=Counter)
+    _resampled: dict[tuple[str, int], Clip] = field(default_factory=dict, init=False, repr=False)
+
+    def pick(self, rng: np.random.Generator, sample_rate: int) -> PoolPhrase:
+        """Choose one phrase at random, count it as used, return it at `sample_rate`.
+
+        A phrase is resampled once per rate and kept, as in `Pool.pick`.
+        """
+        phrase = self.phrases[int(rng.integers(len(self.phrases)))]
+        self.used[phrase.id] += 1
+        if phrase.clip.sample_rate == sample_rate:
+            return phrase
+        key = (phrase.id, sample_rate)
+        if key not in self._resampled:
+            self._resampled[key] = ops.resample(phrase.clip, sample_rate)
+        return replace(phrase, clip=self._resampled[key])
+
+
 @dataclass
 class _Context:
     """The `OpContext` of one clip: its generator, its `meta`, and the build's fills.
@@ -134,12 +163,16 @@ class _Context:
         meta: What the clip's operations drew and noted.
         sample_rate: Rate of clips made from nothing (`OpContext.sample_rate`).
         pools: Decoded backgrounds by name, for `fill`.
+        phrases: Decoded insert pools by name, for `phrase`.
+        reference: The clip's gold transcript, as operations leave it.
     """
 
     rng: np.random.Generator
     meta: dict[str, MetaValue]
     sample_rate: int
     pools: Mapping[str, Pool]
+    phrases: Mapping[str, PhrasePool] = field(default_factory=dict)
+    reference: str | None = None
 
     def value(self, key: str, setting: Range, digits: int) -> float:
         """Draw a setting (fixed or a range), record it rounded under `key`, return it."""
@@ -168,6 +201,16 @@ class _Context:
         background_id, samples = self.pools[fill].pick(self.rng, sample_rate)
         self.note("background_id", background_id)
         return ops.excerpt(samples, frames, self.rng) if frames else ops.zeros(0)
+
+    def phrase(self, pool: str, sample_rate: int) -> PoolPhrase:
+        """Pick a phrase of an insert pool at `sample_rate` and note its id."""
+        phrase = self.phrases[pool].pick(self.rng, sample_rate)
+        self.note("insert_id", phrase.id)
+        return phrase
+
+    def set_reference(self, text: str | None) -> None:
+        """Replace the clip's gold transcript."""
+        self.reference = text
 
 
 @dataclass(frozen=True)

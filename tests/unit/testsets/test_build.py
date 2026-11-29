@@ -4,15 +4,15 @@ import json
 import wave
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import pytest
 
 from paribus.engine.data import ManifestConfig, ManifestSource
 from testsets import Clip, OpContext, Operation, Range, register_op
-from testsets.build import build
-from testsets.recipe import Concat, Recipe
+from testsets.build import PhrasePool, _Context, build
+from testsets.recipe import Concat, Insert, PoolPhrase, Recipe
 
 _RATE = 16000
 
@@ -587,3 +587,43 @@ def test_dialogue_and_concat_do_not_mix(talkers: Path) -> None:
     recipe["speech"][0]["concat"] = {"seconds": 4}
     with pytest.raises(ValueError, match="concat or dialogue, not both"):
         Recipe.model_validate(recipe)
+
+
+def _tone_clip(seconds: float, level: float = 0.1) -> Clip:
+    """Mono 16 kHz speech-like tone, speech from start to end."""
+    frames = int(16000 * seconds)
+    samples = (level * np.sin(np.arange(frames) / 5)).astype(np.float32)[None, :]
+    return Clip(samples, 16000, [[(0.0, seconds)]])
+
+
+def _insert_context(reference: str | None) -> _Context:
+    """A clip's context with an `english` pool of one 1 s phrase, "hello there"."""
+    english = PoolPhrase("en_pool/1", _tone_clip(1.0, level=0.5), "en", "hello there")
+    pools = {"english": PhrasePool([english])}
+    return _Context(np.random.default_rng(0), {}, 16000, {}, pools, reference)
+
+
+@pytest.mark.parametrize(
+    ("at", "reference", "seconds"),
+    [
+        ("start", "hello there bonjour", 4.5),
+        ("end", "bonjour hello there", 4.5),
+        ("middle", None, 5.0),  # a gap on both sides of the English phrase
+    ],
+)
+def test_insert_records_language_reference_and_meta(
+    at: Literal["start", "middle", "end"], reference: str | None, seconds: float
+) -> None:
+    """The switch lands in `inserts`, the transcript follows where it can, `meta` says what."""
+    ctx = _insert_context("bonjour")
+
+    clip = Insert(pool="english", at=at, gap=0.5).apply(_tone_clip(3.0), ctx)
+
+    ((start, end, language),) = clip.inserts
+    assert (end - start, language) == (pytest.approx(1.0), "en")
+    assert start == {"start": 0.0, "end": 3.5}.get(at, start)
+    assert ctx.reference == reference
+    assert ctx.meta["insert_id"] == "en_pool/1"
+    assert (ctx.meta["insert_language"], ctx.meta["insert_at"]) == ("en", at)
+    assert ctx.meta["insert_seconds"] == 1.0 and ctx.meta["insert_gap"] == 0.5
+    assert clip.seconds == pytest.approx(seconds)

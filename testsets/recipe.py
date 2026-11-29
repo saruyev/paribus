@@ -11,6 +11,7 @@ Settings that vary from clip to clip are a `Range`: a number for a fixed value, 
 import importlib
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Self
 
@@ -193,6 +194,23 @@ class InsertPool(_Model):
     duration: Duration | None = None
 
 
+@dataclass(frozen=True)
+class PoolPhrase:
+    """One phrase of an insert pool, as `OpContext.phrase` hands it to an operation.
+
+    Attributes:
+        id: `<source name>/<record id>`, noted in the clip's `meta` as `insert_id`.
+        clip: Mono audio at the rate asked for, with its speech spans.
+        language: The phrase's language code.
+        reference: Its gold transcript, if the source has one.
+    """
+
+    id: str
+    clip: Clip
+    language: str
+    reference: str | None
+
+
 class OpContext(Protocol):
     """What an operation gets from the build for the one clip it is working on.
 
@@ -220,6 +238,19 @@ class OpContext(Protocol):
 
     def fill(self, fill: str, frames: int, floor_dbfs: float, sample_rate: int) -> Samples:
         """`frames` at `sample_rate` of `zero`, a noise `floor`, or a background's stretch."""
+        ...
+
+    def phrase(self, pool: str, sample_rate: int) -> PoolPhrase:
+        """A random phrase of an insert pool at `sample_rate`, noted as `insert_id`."""
+        ...
+
+    @property
+    def reference(self) -> str | None:
+        """The clip's gold transcript so far: its phrase's, until an operation changes it."""
+        ...
+
+    def set_reference(self, text: str | None) -> None:
+        """Replace the clip's gold transcript; None when it is no longer known."""
         ...
 
 
@@ -493,9 +524,35 @@ class Insert(Operation):
     at: Literal["start", "middle", "end"]
     gap: Range = (0.2, 0.6)
 
+    def apply(self, clip: Clip, ctx: OpContext) -> Clip:
+        """Draw a phrase and a gap, put the phrase in, and record what went where.
+
+        The transcript is the two joined in order at the start or end. In the middle it
+        becomes unknown (None): the clip's speech spans say where words are, not which
+        words, so its transcript cannot be cut at the same point.
+        """
+        phrase = ctx.phrase(self.pool, clip.sample_rate)
+        gap = ctx.value("insert_gap", self.gap, 3)
+        if self.at == "start":
+            at, gaps, text = 0.0, (0.0, gap), _joined(phrase.reference, ctx.reference)
+        elif self.at == "end":
+            at, gaps, text = clip.seconds, (gap, 0.0), _joined(ctx.reference, phrase.reference)
+        else:
+            at, gaps, text = ops.pause_near_middle(clip), (gap, gap), None
+        ctx.note("insert_language", phrase.language)
+        ctx.note("insert_at", self.at)
+        ctx.note("insert_seconds", round(phrase.clip.seconds, 3))
+        ctx.set_reference(text)
+        return ops.insert(clip, phrase.clip, at, gaps, phrase.language)
+
     def inserts(self) -> list[str]:
         """The insert pool the phrase comes from."""
         return [self.pool]
+
+
+def _joined(first: str | None, second: str | None) -> str | None:
+    """Two transcripts in order, or None if either is unknown."""
+    return None if first is None or second is None else f"{first} {second}"
 
 
 def _unwrap_op(value: Any) -> Operation:
