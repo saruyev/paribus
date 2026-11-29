@@ -531,7 +531,8 @@ _FORMATS: dict[str, tuple[Reader, Parser]] = {
 def _scale_times(row: RawRow, factor: float) -> RawRow:
     """Return a copy of the row with every time field multiplied by `factor`.
 
-    Covers `offset`, `speech_segments` and the start/end of transcript segments and words.
+    Covers `offset`, `speech_segments`, `language_spans` and the start/end of transcript
+    segments and words.
     Values that are not numbers are left for validation to reject.
     """
     if factor == 1.0:
@@ -542,6 +543,10 @@ def _scale_times(row: RawRow, factor: float) -> RawRow:
     if isinstance(scaled.get("speech_segments"), list):
         scaled["speech_segments"] = [
             _scale_pair(pair, factor) for pair in scaled["speech_segments"]
+        ]
+    if isinstance(scaled.get("language_spans"), list):
+        scaled["language_spans"] = [
+            _scale_language_span(span, factor) for span in scaled["language_spans"]
         ]
     output = scaled.get("output")
     if isinstance(output, dict) and isinstance(output.get("segments"), list):
@@ -570,6 +575,13 @@ def _scale_pair(pair: Any, factor: float) -> Any:
     if isinstance(pair, list | tuple) and all(_is_number(v) for v in pair):
         return [v * factor for v in pair]
     return pair
+
+
+def _scale_language_span(span: Any, factor: float) -> Any:
+    """Scale the times of a [start, end, language] span; anything else is left as it is."""
+    if isinstance(span, list | tuple) and len(span) == 3:
+        return [*_scale_pair(list(span[:2]), factor), span[2]]
+    return span
 
 
 def _is_number(value: Any) -> bool:

@@ -122,3 +122,14 @@ def test_full_record_round_trips_through_json() -> None:
     assert restored == record
     assert restored.meta["vip"] is True
     assert restored.meta["agent_count"] == 2
+
+
+def test_language_spans_are_checked_and_normalized() -> None:
+    """A switch span has a valid time range and an ISO 639-1 code (`IW` becomes `he`)."""
+    record = SampleRecord(id="a", audio=Path("a.wav"), language_spans=[(0.0, 1.0, "IW")])
+
+    assert record.language_spans == [(0.0, 1.0, "he")]
+    with pytest.raises(ValidationError, match="start must be"):
+        SampleRecord(id="a", audio=Path("a.wav"), language_spans=[(-1.0, 1.0, "en")])
+    with pytest.raises(ValidationError, match="ISO 639-1"):
+        SampleRecord(id="a", audio=Path("a.wav"), language_spans=[(0.0, 1.0, "eng")])
