@@ -24,9 +24,11 @@ length is a result, not a skip.
 """
 
 import gc
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from pathlib import Path
+from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
@@ -38,6 +40,16 @@ from paribus.engine.features.asr import (
     transcribe_channels,
 )
 from paribus.engine.types import TextSegment, Transcript
+
+# `max_new_tokens: auto`: room for fast speech, ~3x what Chinese or Japanese (~4 tokens
+# a second) or fast English (~5) need, plus a margin for short clips. A model's own
+# generation config often has none (Canary: transformers then stops at 20 tokens) or one
+# too small for long audio (Qwen3-ASR: 512), which would cut speech, not measure it.
+TOKENS_PER_SECOND = 12
+TOKEN_MARGIN = 64
+
+# What `generate` does when the generation config leaves a value None.
+_WHEN_UNSET: dict[str, Any] = {"num_beams": 1, "do_sample": False}
 
 # One piece of decoded text: (start s, end s or None when the model gave none, text).
 type Piece = tuple[float, float | None, str]
@@ -141,6 +153,10 @@ class TransformersAsrConfig(AsrConfig):
             has them; `none` gives the text as one segment.
         prompt: Prompted models: the family's own request arguments (Canary's
             `punctuation`, Qwen3-ASR's `prompt` of context words), passed as they are.
+        max_new_tokens: Prompted models: the most tokens one answer may have. `auto`
+            gives each clip room for fast speech (`TOKENS_PER_SECOND` of audio plus
+            `TOKEN_MARGIN`), so speech is never cut and a loop stops at a few times
+            its length; a number is one limit for every clip.
     """
 
     type: Literal["transformers-asr"] = "transformers-asr"
@@ -153,6 +169,13 @@ class TransformersAsrConfig(AsrConfig):
     batch_size: int = Field(default=1, ge=1)
     timestamps: Literal["none", "word", "char"] = "none"
     prompt: dict[str, Any] = Field(default_factory=dict)
+    max_new_tokens: Annotated[int, Field(ge=1)] | Literal["auto"] = "auto"
+
+    def token_budget(self, duration_s: float) -> int:
+        """The token limit of one answer about `duration_s` of audio."""
+        if self.max_new_tokens == "auto":
+            return math.ceil(duration_s * TOKENS_PER_SECOND) + TOKEN_MARGIN
+        return self.max_new_tokens
 
 
 @dataclass(frozen=True)
@@ -282,18 +305,37 @@ def _runtime(config: TransformersAsrConfig, model: Any, path: str) -> dict[str, 
         "device": config.device,
         "dtype": config.dtype,
         "model": config.model,
-        "commit": str(getattr(model.config, "_commit_hash", None) or "unknown"),
+        "commit": snapshot_commit(config.model, config.revision),
         "model_type": model.config.model_type,
         "path": path,
     }
 
 
+def snapshot_commit(model: str, revision: str | None) -> str:
+    """The commit of the weights loaded: the snapshot folder `model` resolved to in the
+    Hugging Face cache, or `unknown` for a local folder or a cache that does not say."""
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        found = try_to_load_from_cache(model, "config.json", revision=revision)
+    except ValueError:  # a local path is not a repo id
+        return "unknown"
+    if not isinstance(found, str):
+        return "unknown"
+    snapshot = Path(found).parent
+    return snapshot.name if snapshot.parent.name == "snapshots" else "unknown"
+
+
 def generation_defaults(model: Any) -> dict[str, Any]:
-    """The model's generation config, flat; empty for a model that does not generate."""
+    """What `generate` applies unless told otherwise: the model's generation config, flat,
+    its unset values replaced by what transformers then does, None ones left out (they
+    only matter when sampling). Empty for a model that does not generate (CTC)."""
     config = getattr(model, "generation_config", None)
     if config is None:
         return {}
-    return {key: value for key, value in config.to_dict().items() if not isinstance(value, dict)}
+    flat = {key: value for key, value in config.to_dict().items() if not isinstance(value, dict)}
+    unset = {key: value for key, value in _WHEN_UNSET.items() if flat.get(key) is None}
+    return {key: value for key, value in (flat | unset).items() if value is not None}
 
 
 def _unprompted(config: TransformersAsrConfig) -> Loaded:
@@ -366,14 +408,18 @@ def _prompted(config: TransformersAsrConfig, family: Family) -> Loaded:
         """Ask about one channel, generate, and read the answer back."""
         ask = Ask(samples, rate, language, config.model, config.prompt)
         inputs = family.ask(processor, ask).to(config.device, dtype=dtype)
+        limit = {"max_new_tokens": config.token_budget(samples.shape[0] / rate)}
         with torch.inference_mode():
-            generated = model.generate(**inputs, **config.options)
+            generated = model.generate(**inputs, **(limit | config.options))
         ids = getattr(generated, "sequences", generated)
         heard = family.read(processor, new_tokens(model, inputs, ids))
         return Decoded(heard.text, [(0.0, None, heard.text)], heard.language or language)
 
     prompt = {f"prompt.{key}": value for key, value in config.prompt.items()}
-    reading = {"reader": "prompted", "dtype": config.dtype} | prompt
+    budget: int | str = config.max_new_tokens
+    if budget == "auto":
+        budget = f"auto: {TOKENS_PER_SECOND} per second + {TOKEN_MARGIN}"
+    reading = {"reader": "prompted", "dtype": config.dtype, "max_new_tokens": budget} | prompt
     settings = generation_defaults(model) | reading | config.options
     return Loaded(decode, rate, True, _runtime(config, model, "prompted"), settings)
 

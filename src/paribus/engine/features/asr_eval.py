@@ -12,8 +12,11 @@ Errors are kept apart rather than as one rate, because they mean different failu
 - **substitutions**: words heard wrong.
 
 A clip with no speech has no reference to count against, so it is scored by whether the
-model wrote anything at all. Every clip also says whether the model ended up in the
-clip's language (`wrong_language`), which is how a translated insert shows itself.
+model wrote anything at all. Every clip also says whether the model ended up in a
+language the clip is spoken in (`wrong_language`), which is how a clip translated whole
+shows itself. A code-switched clip is spoken in its inserts' languages too, so a model
+that names the language it opens in is not wrong; a translated insert shows in the
+errors instead.
 """
 
 import unicodedata
@@ -109,6 +112,7 @@ class AsrClip:
         transcript: What the model wrote.
         duration_s: The clip's length.
         wall_ms: The bench's own time around `transcribe`.
+        also_spoken: Other languages spoken in the clip, its inserts' (`language_spans`).
     """
 
     language: str | None
@@ -117,6 +121,7 @@ class AsrClip:
     transcript: Transcript
     duration_s: float
     wall_ms: float
+    also_spoken: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -128,7 +133,8 @@ class ClipScore:
         hallucinated: For a clip without speech, whether the model wrote anything; None
             for a clip with speech.
         made_up: For a clip without speech, how many units the model wrote.
-        wrong_language: The model's language is not the clip's; None if either is unknown.
+        wrong_language: The model's language is none spoken in the clip; None if the
+            clip's or the model's is unknown.
         engine_ms: The engine's own time, when it reports one.
         wall_ms: The bench's time around the call.
         duration_s: The clip's length.
@@ -156,7 +162,7 @@ def score_clip(clip: AsrClip) -> ClipScore:
     wrong = (
         None
         if clip.language is None or transcript.language is None
-        else transcript.language != clip.language
+        else transcript.language not in clip.also_spoken | {clip.language}
     )
     return ClipScore(
         errors=errors,

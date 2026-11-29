@@ -116,3 +116,15 @@ def test_nothing_to_summarize_is_an_error() -> None:
     """An empty group is a bug in the caller, not a row of zeros."""
     with pytest.raises(ValueError, match="nothing"):
         summarize([])
+
+
+def test_an_inserts_language_is_not_a_wrong_language() -> None:
+    """A Spanish clip opening in English may be named English; French is still wrong."""
+
+    def named(language: str) -> bool | None:
+        """`wrong_language` of a Spanish clip with an English insert, named `language`."""
+        transcript = Transcript(text="x", language=language)
+        clip = _clip("x", language="es", transcript=transcript, also_spoken=frozenset({"en"}))
+        return score_clip(clip).wrong_language
+
+    assert (named("en"), named("es"), named("fr")) == (False, False, True)

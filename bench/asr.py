@@ -365,6 +365,9 @@ def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:
             transcript=_stitched(pieces),
             duration_s=sum(piece.duration_s for piece in pieces),
             wall_ms=sum(piece.wall_ms for piece in pieces),
+            also_spoken=frozenset(
+                span[2] for clip in unit for span in clip.record.language_spans or []
+            ),
         )
         rerun = any(piece.rerun for piece in pieces)
         run.scored.append(Scored(unit[0], label, mode, score_clip(asr_clip), rerun))

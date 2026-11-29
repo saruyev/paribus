@@ -5,6 +5,7 @@ import sys
 from types import SimpleNamespace
 from typing import Any
 
+import huggingface_hub
 import numpy as np
 import pytest
 import torch
@@ -16,6 +17,8 @@ from paribus.engine.features import transformers_asr
 from paribus.engine.features.asr import build_asr
 from paribus.engine.features.transformers_asr import (
     FAMILIES,
+    TOKEN_MARGIN,
+    TOKENS_PER_SECOND,
     Ask,
     Family,
     Heard,
@@ -23,6 +26,7 @@ from paribus.engine.features.transformers_asr import (
     new_tokens,
     pipeline_pieces,
     register_family,
+    snapshot_commit,
 )
 
 
@@ -33,9 +37,7 @@ def _audio(frames: int = 32000, rate: int = 16000, channels: int = 1) -> AudioDa
 
 def _model(model_type: str, *, encoder_decoder: bool = False) -> SimpleNamespace:
     """What `_runtime` and `new_tokens` read of a model's config."""
-    config = SimpleNamespace(
-        model_type=model_type, _commit_hash="abc123", is_encoder_decoder=encoder_decoder
-    )
+    config = SimpleNamespace(model_type=model_type, is_encoder_decoder=encoder_decoder)
     return SimpleNamespace(config=config)
 
 
@@ -153,12 +155,30 @@ def test_timestamps_and_chunking_reach_the_pipeline_and_the_settings(
 def test_runtime_names_the_weights_commit_and_the_reading_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Two runs can be told apart by the commit transformers resolved and the path."""
+    """Two runs can be told apart by the snapshot the weights came from, and the path."""
+    snapshot = "/hf/hub/models--org--ctc/snapshots/541d1f99/config.json"
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lambda *a, **k: snapshot)
     asr, _, _ = _unprompted(monkeypatch)
     runtime = asr.runtime()
-    assert runtime["commit"] == "abc123"
+    assert runtime["commit"] == "541d1f99"
     assert (runtime["model_type"], runtime["path"]) == ("parakeet_ctc", "pipeline")
     assert runtime["version"] == transformers.__version__
+
+
+@pytest.mark.parametrize("found", [None, "/models/mine/config.json", ValueError("not a repo id")])
+def test_a_commit_the_cache_does_not_tell_is_unknown(
+    monkeypatch: pytest.MonkeyPatch, found: object
+) -> None:
+    """Not cached, a local folder, or a path that is no repo id: `unknown`."""
+
+    def lookup(*args: Any, **kwargs: Any) -> object:
+        """The canned answer, or the canned error."""
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lookup)
+    assert snapshot_commit("org/m", None) == "unknown"
 
 
 def test_whisper_is_left_to_its_own_type(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -249,7 +269,21 @@ def test_a_prompted_model_is_asked_and_only_its_answer_is_read(
     )
     assert reads == [[40, 41]]
     assert model.calls[0]["num_beams"] == 2
-    assert set(model.calls[0]) == {"input_ids", "input_features", "num_beams"}
+    assert model.calls[0]["max_new_tokens"] == 2 * TOKENS_PER_SECOND + TOKEN_MARGIN
+    assert set(model.calls[0]) == {"input_ids", "input_features", "num_beams", "max_new_tokens"}
+
+
+@pytest.mark.parametrize(
+    ("fields", "limit"),
+    [({"max_new_tokens": 300}, 300), ({"options": {"max_new_tokens": 7}}, 7)],
+)
+def test_a_fixed_token_limit_or_options_overrule_auto(
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], limit: int
+) -> None:
+    """A number is one limit for every clip; `options` have the last word."""
+    asr, model, _, _ = _prompted(monkeypatch, Heard("x"), **fields)
+    asr.transcribe(_audio())
+    assert model.calls[0]["max_new_tokens"] == limit
 
 
 def test_a_language_the_model_names_wins_over_none(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -263,16 +297,19 @@ def test_a_language_the_model_names_wins_over_none(monkeypatch: pytest.MonkeyPat
 def test_prompted_settings_show_the_generation_config_and_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Settings carry the model's defaults, the family's arguments, and `options` last."""
-    asr, _, _, _ = _prompted(
-        monkeypatch, Heard("x"), prompt={"punctuation": True}, options={"max_new_tokens": 9}
-    )
+    """Settings carry the model's defaults, what transformers does where they are unset,
+    the token limit, the family's arguments, and `options` last."""
+    asr, _, _, _ = _prompted(monkeypatch, Heard("x"), prompt={"punctuation": True})
     assert asr.settings() == {
-        "max_new_tokens": 9,
+        "max_new_tokens": f"auto: {TOKENS_PER_SECOND} per second + {TOKEN_MARGIN}",
+        "num_beams": 1,
+        "do_sample": False,
         "reader": "prompted",
         "dtype": "float32",
         "prompt.punctuation": True,
     }
+    tuned, _, _, _ = _prompted(monkeypatch, Heard("x"), options={"max_new_tokens": 9})
+    assert tuned.settings()["max_new_tokens"] == 9
     assert asr.runtime()["path"] == "prompted"
 
 

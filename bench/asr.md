@@ -219,7 +219,14 @@ two ways, by its `model_type`:
   in `auto` only. `chunk_length_s` reads long audio in overlapping chunks; `timestamps`
   (`word` / `char`) gives timed segments where the pipeline has them, CTC today.
 
-`options` go to `generate`. Whisper is refused: use `whisper-transformers`. Nothing cuts
+A prompted model's answer is limited by `max_new_tokens`: `auto` (the default) allows
+12 tokens per second of audio plus 64, room for fast speech that still stops a loop;
+a number is one limit for every clip. The model's own generation config is not used for
+this, because it often has no limit (Canary: transformers then stops at 20 tokens) or
+one too small for long audio (Qwen3-ASR: 512).
+
+`options` go to `generate`, so `options: {max_new_tokens: 1024}` overrules both. Whisper
+is refused: use `whisper-transformers`. Nothing cuts
 long audio for a prompted model, so how it copes past its training length is measured.
 
 A prompted family transformers knows but paribus does not is added from your plugin:
