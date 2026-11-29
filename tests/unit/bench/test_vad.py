@@ -36,11 +36,9 @@ class _HalfVad:
 @pytest.fixture(autouse=True)
 def _fake_vad() -> Iterator[None]:
     """Register the fake VAD for one test and restore the registry afterwards."""
-    saved = dict(vad_module._VAD_TYPES)
-    register_vad("half", _HalfConfig, _HalfVad)
-    yield
-    vad_module._VAD_TYPES.clear()
-    vad_module._VAD_TYPES.update(saved)
+    with vad_module.VADS.restored():
+        register_vad("half", _HalfConfig, _HalfVad)
+        yield
 
 
 def _wav(path: Path, seconds: float, rate: int = 16000, channels: int = 1) -> None:
