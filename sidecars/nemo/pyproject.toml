@@ -1,0 +1,32 @@
+[project]
+name = "nemo-sidecar"
+version = "0.1.0"
+description = "NVIDIA NeMo ASR models (Parakeet, Canary) as a paribus sidecar, in their own environment."
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = [
+    "nemo_toolkit[asr]==3.0.0",
+    "paribus-sidecar",
+]
+
+[project.optional-dependencies]
+# Which torch build the environment gets, as in paribus: pick one when syncing with uv.
+# A GPU build (cuXXX) is added for the CUDA machine, as a conflicting extra.
+cpu = [
+    "torch>=2.9",
+]
+
+[tool.uv.sources]
+paribus-sidecar = { path = "../sdk" }
+torch = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
+
+# The CPU-only build for Linux and Windows: the PyPI one pulls several GB of CUDA
+# libraries. macOS wheels on PyPI are CPU (and MPS) already.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"

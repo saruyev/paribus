@@ -90,7 +90,7 @@ target-version = "py313"
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PLR0913"]  # PLR0913: at most 5 arguments
 
 [tool.ruff.lint.isort]
-known-first-party = ["paribus_sidecar"]  # the sidecar SDK, in sidecars/sdk
+known-first-party = ["paribus_sidecar", "nemo_sidecar"]  # in sidecars/
 
 [tool.ruff.lint.per-file-ignores]
 "src/paribus/engine/features/vendor/**" = ["PLR0913"]  # the author's signatures, kept as they are
@@ -98,12 +98,12 @@ known-first-party = ["paribus_sidecar"]  # the sidecar SDK, in sidecars/sdk
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = "src:.:sidecars/sdk/src"
-packages = ["paribus", "testsets", "bench", "paribus_sidecar"]
+mypy_path = "src:.:sidecars/sdk/src:sidecars/nemo/src"
+packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2", "nemo", "nemo.*", "omegaconf"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -114,8 +114,8 @@ disallow_any_generics = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The repository root, so tests can import `testsets` and `bench`, which live outside src/,
-# and the sidecar SDK, which is its own package.
-pythonpath = [".", "sidecars/sdk/src"]
+# and the sidecars, which are their own packages.
+pythonpath = [".", "sidecars/sdk/src", "sidecars/nemo/src"]
 addopts = "--import-mode=importlib"
 markers = ["integration: needs more than unit scope"]
 filterwarnings = [
