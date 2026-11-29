@@ -313,6 +313,7 @@ def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:
         )
         run.scored.append(Scored(clip, label, mode, score_clip(asr_clip), rerun))
         out.write(json.dumps(_clip_line(run.scored[-1], transcripts)) + "\n")
+        out.flush()  # so a long run's progress shows in the file as it goes
     run.models[label] = {"runtime": asr.runtime(), "settings": asr.settings()}
 
 
