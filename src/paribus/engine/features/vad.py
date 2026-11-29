@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from paribus.engine.audio import AudioData, per_channel
+from paribus.engine.registry import Registry
 
 __all__ = [
     "SileroConfig",
@@ -121,44 +122,29 @@ def union(channels: Iterable[Iterable[Span]]) -> list[Span]:
     return merged
 
 
-# VAD types by the `type` key of their config: the config class that validates the
-# settings, and the factory that builds the VAD from a validated config.
-_VAD_TYPES: dict[str, tuple[type[VadConfig], Callable[[Any], Vad]]] = {}
+# VAD types by the `type` key of their config.
+VADS: Registry[VadConfig, Vad] = Registry("VAD")
 
 
 def register_vad[C: VadConfig](
     vad_type: str, config_cls: type[C], factory: Callable[[C], Vad]
 ) -> None:
-    """Make `vad_type` buildable by `build_vad`.
-
-    A type can be registered only once, so a plugin cannot silently replace a built-in VAD.
+    """Make `vad_type` buildable by `build_vad`; a type can be registered only once.
 
     Raises:
         ValueError: If `vad_type` is already registered.
     """
-    if vad_type in _VAD_TYPES:
-        raise ValueError(f"VAD type {vad_type!r} is already registered")
-    _VAD_TYPES[vad_type] = (config_cls, factory)
+    VADS.register(vad_type, config_cls, factory)
 
 
 def build_vad(raw: Mapping[str, Any]) -> Vad:
-    """Build a VAD from its settings as written in YAML, picking the class by `type`.
-
-    The whole mapping is validated by the registered config class, so unknown keys and
-    wrong values fail here, before any model is loaded.
+    """Build a VAD from its YAML settings, validated by the config class of its `type`.
 
     Raises:
         ValueError: If `type` is missing or not registered.
         ValidationError: If the settings do not match the type's config.
     """
-    vad_type = raw.get("type")
-    known = ", ".join(sorted(_VAD_TYPES)) or "none registered"
-    if vad_type is None:
-        raise ValueError(f"VAD config needs a 'type', one of: {known}")
-    if vad_type not in _VAD_TYPES:
-        raise ValueError(f"unknown VAD type {vad_type!r}, known: {known}")
-    config_cls, factory = _VAD_TYPES[vad_type]
-    return factory(config_cls.model_validate(raw))
+    return VADS.build(raw)
 
 
 def _silero(config: SileroConfig) -> Vad:

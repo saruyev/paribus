@@ -43,10 +43,8 @@ class _FixedVad:
 @pytest.fixture(autouse=True)
 def _clean_registry() -> Iterator[None]:
     """Give each test the registry as it was, so test types never leak."""
-    saved = dict(vad_module._VAD_TYPES)
-    yield
-    vad_module._VAD_TYPES.clear()
-    vad_module._VAD_TYPES.update(saved)
+    with vad_module.VADS.restored():
+        yield
 
 
 def test_build_vad_validates_and_builds() -> None:

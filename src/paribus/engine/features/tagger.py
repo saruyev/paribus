@@ -23,7 +23,8 @@ import numpy.typing as npt
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from paribus.engine.audio import AudioData, Samples, per_channel
+from paribus.engine.audio import AudioData, Samples, per_channel, windows
+from paribus.engine.registry import Registry
 
 # Group name -> probability for one channel, e.g. {"music": 0.93, "speech": 0.99}.
 type Tags = dict[str, float]
@@ -157,19 +158,6 @@ class EfficientAtConfig(TaggerConfig):
     threads: int = Field(default=1, ge=1)
 
 
-def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
-    """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
-
-    The last window is padded with zeros, so a clip shorter than one window still gives
-    one window, and no audio at the end is dropped.
-    """
-    size = max(1, round(window_s * sample_rate))
-    count = max(1, -(-samples.shape[0] // size))
-    padded = np.zeros(count * size, dtype=np.float32)
-    padded[: samples.shape[0]] = samples
-    return padded.reshape(count, size)
-
-
 def group_scores(
     probs: Probs, labels: Sequence[str], groups: Mapping[str, Sequence[str]]
 ) -> npt.NDArray[np.float32]:
@@ -239,45 +227,29 @@ def tag_channels(
     ]
 
 
-# Tagger types by the `type` key of their config: the config class that validates the
-# settings, and the factory that builds the tagger from a validated config.
-_TAGGER_TYPES: dict[str, tuple[type[TaggerConfig], Callable[[Any], Tagger]]] = {}
+# Tagger types by the `type` key of their config.
+TAGGERS: Registry[TaggerConfig, Tagger] = Registry("tagger")
 
 
 def register_tagger[C: TaggerConfig](
     tagger_type: str, config_cls: type[C], factory: Callable[[C], Tagger]
 ) -> None:
-    """Make `tagger_type` buildable by `build_tagger`.
-
-    A type can be registered only once, so a plugin cannot silently replace a built-in
-    tagger.
+    """Make `tagger_type` buildable by `build_tagger`; a type can be registered only once.
 
     Raises:
         ValueError: If `tagger_type` is already registered.
     """
-    if tagger_type in _TAGGER_TYPES:
-        raise ValueError(f"tagger type {tagger_type!r} is already registered")
-    _TAGGER_TYPES[tagger_type] = (config_cls, factory)
+    TAGGERS.register(tagger_type, config_cls, factory)
 
 
 def build_tagger(raw: Mapping[str, Any]) -> Tagger:
-    """Build a tagger from its settings as written in YAML, picking the class by `type`.
-
-    The whole mapping is validated by the registered config class, so unknown keys and
-    wrong values fail here, before any model is loaded.
+    """Build a tagger from its YAML settings, validated by the config class of its `type`.
 
     Raises:
         ValueError: If `type` is missing or not registered.
         ValidationError: If the settings do not match the type's config.
     """
-    tagger_type = raw.get("type")
-    known = ", ".join(sorted(_TAGGER_TYPES)) or "none registered"
-    if tagger_type is None:
-        raise ValueError(f"tagger config needs a 'type', one of: {known}")
-    if tagger_type not in _TAGGER_TYPES:
-        raise ValueError(f"unknown tagger type {tagger_type!r}, known: {known}")
-    config_cls, factory = _TAGGER_TYPES[tagger_type]
-    return factory(config_cls.model_validate(raw))
+    return TAGGERS.build(raw)
 
 
 def _ast(config: AstConfig) -> Tagger:

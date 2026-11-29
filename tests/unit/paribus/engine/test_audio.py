@@ -7,7 +7,7 @@ import av
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData, audio_hash, load_audio
+from paribus.engine.audio import AudioData, audio_hash, load_audio, windows
 from paribus.engine.types import SampleRecord
 
 _RATE = 16000
@@ -137,3 +137,17 @@ def test_hash_is_of_the_bytes_and_notices_edits(tmp_path: Path) -> None:
     assert audio_hash(copy) == original
     _wav(first, _tones(seconds=0.5))
     assert audio_hash(first) != original
+
+
+def test_windows_pad_the_last_one_with_zeros() -> None:
+    """2.5 s at 2 Hz in 1 s windows is three windows, the last half silence."""
+    samples = np.arange(1, 6, dtype=np.float32)
+
+    cut = windows(samples, sample_rate=2, window_s=1.0)
+
+    assert cut.tolist() == [[1, 2], [3, 4], [5, 0]]
+
+
+def test_a_clip_shorter_than_a_window_is_one_window() -> None:
+    """A short clip is still scored, padded to the model's window."""
+    assert windows(np.ones(3, dtype=np.float32), sample_rate=10, window_s=1.0).shape == (1, 10)

@@ -1,0 +1,12 @@
+# T0 language-ID benchmark: SpeechBrain ECAPA (VoxLingua107) at four window lengths.
+# Run: make bench-lid, or python -m bench.lid --grid bench/grids/lid-t0.yaml ...
+# Window length changes what the model hears, so each length is its own model run;
+# pools and open/closed are judged from the same window scores of each run.
+allowed: [en, es, pt, de, fr, zh, ja]  # `closed` rows; `open` rows use all 107 languages
+scoring: {threshold: 0.5}
+pools: [mean, log_mean]
+lids:
+  - {type: ecapa, name: ecapa-10s, window_s: 10, revision: 0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9}  # pinned 2026-11-29
+  - {type: ecapa, name: ecapa-5s, window_s: 5, revision: 0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9}
+  - {type: ecapa, name: ecapa-3s, window_s: 3, revision: 0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9}
+  - {type: ecapa, name: ecapa-2s, window_s: 2, revision: 0253049ae131d6a4be1c4f0d8b0ff483a0f8c8e9}

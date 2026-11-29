@@ -79,6 +79,22 @@ def per_channel[T](audio: AudioData, sample_rate: int, run: Callable[[Samples], 
     return [run(channel) for channel in copy.samples]
 
 
+def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
+    """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
+
+    This is how window models (taggers, language ID) see a channel: cut the way the
+    model was trained.
+
+    The last window is padded with zeros, so a clip shorter than one window still gives
+    one window, and no audio at the end is dropped.
+    """
+    size = max(1, round(window_s * sample_rate))
+    count = max(1, -(-samples.shape[0] // size))
+    padded = np.zeros(count * size, dtype=np.float32)
+    padded[: samples.shape[0]] = samples
+    return padded.reshape(count, size)
+
+
 def load_audio(record: SampleRecord, sample_rate: int | None = None) -> AudioData:
     """Decode the record's audio, keep its channel if set, and resample if asked.
 

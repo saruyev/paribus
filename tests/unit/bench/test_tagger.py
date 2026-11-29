@@ -50,11 +50,9 @@ class _LoudTagger:
 @pytest.fixture(autouse=True)
 def _fake_tagger() -> Iterator[None]:
     """Register the fake tagger for one test and restore the registry afterwards."""
-    saved = dict(tagger_module._TAGGER_TYPES)
-    register_tagger("loud", _LoudConfig, _LoudTagger)
-    yield
-    tagger_module._TAGGER_TYPES.clear()
-    tagger_module._TAGGER_TYPES.update(saved)
+    with tagger_module.TAGGERS.restored():
+        register_tagger("loud", _LoudConfig, _LoudTagger)
+        yield
 
 
 def _wav(path: Path, levels: Sequence[float], rate: int = 16000) -> None:
