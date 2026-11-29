@@ -21,7 +21,7 @@ test-integration:
 # Built test sets and benchmark results live outside the repo; override on the command line,
 # e.g. `make testsets FORCE=1` to rebuild, or `make bench-vad GRID=my-grid.yaml`.
 DATA ?= $(HOME)/.cache/paribus
-RECIPES ?= testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml
+RECIPES ?= testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml testsets/recipes/t0-lid.yaml
 SETS ?= t0-components t0-long t0-stereo
 GRID ?= bench/grids/vad-t0.yaml
 TAGGER_GRID ?= bench/grids/tagger-t0.yaml

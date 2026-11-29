@@ -39,14 +39,14 @@ overwritten silently: pass `--force` to rebuild it.
 To build every shipped recipe at once, use the make target:
 
 ```bash
-make testsets                                     # t0-components, t0-long and t0-stereo
+make testsets                                     # t0-components, t0-long, t0-stereo and t0-lid
 make testsets FORCE=1                             # rebuild sets that already exist
 make testsets RECIPES=my-recipe.yaml DATA=/data/paribus
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml` | Recipes to build, in order |
+| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml testsets/recipes/t0-lid.yaml` | Recipes to build, in order |
 | `DATA` | `~/.cache/paribus` | Sets are written to `$(DATA)/testsets/<recipe name>` |
 | `FORCE` | empty | Any value passes `--force` |
 
@@ -301,6 +301,7 @@ phrases.
 | `gain` | `db` | Changes the level. It clips at full scale, because clipping is a corruption worth testing too. |
 | `bleed` | `db` | Leaks every channel into the others at `db` (below 0) relative to their own level, like echo on a phone line. The truth stays each channel's own speaker. Mono clips pass through. |
 | `split` | `seconds`, `overlap` | Cuts the clip into windows, as a pipeline does before sending long audio to a model. The operations after it run on each piece (see below). |
+| `insert` | `pool`, `at`, `gap` | Puts a phrase in another language from an insert pool at the `start`, in the `middle` (at a pause) or at the `end` of the speech, with `gap` seconds of silence (default `[0.2, 0.6]`). See "A switch of language" below. |
 
 Any number can be a fixed value or a `[low, high]` range drawn per clip. Whatever was
 drawn is written into the clip's `meta`. An operation with one main setting can be written
@@ -443,6 +444,49 @@ that fires on it, or an ASR that transcribes it, is wrong for that side.
 
 Each call is written once, as one stereo file, with one record per channel (see
 [Read what you get](#5-read-what-you-get)).
+
+**A switch of language.** Callers switch language mid-call: an English product name
+in Spanish, an English sentence in a French call. A model that detects the language
+once per call then transcribes the whole call in the wrong one. `insert` builds such
+clips from two sources: the speech, and an **insert pool** of phrases in the other
+language, declared next to the backgrounds:
+
+```yaml
+inserts:
+  english:
+    source: {type: hf, name: fleurs_en_insert, dataset: google/fleurs, data_dir: en_us,
+             split: validation, language: en, transcripts: reference, ...}
+    duration: [1.5, 7]                 # keep only phrases this long
+
+conditions:
+  - name: clean
+  - name: switch_en_start
+    languages: [es, fr, de]            # only phrases in these languages get it
+    ops: [{insert: {pool: english, at: start}}]
+  - name: switch_en_middle
+    languages: [es, fr, de]
+    ops: [{insert: {pool: english, at: middle, gap: [0.2, 0.6]}}]
+```
+
+Every phrase of a pool needs a language (`language` on the source, or per record). The
+inserted phrase is brought to the RMS level of the speech, so loudness does not give it
+away. `middle` cuts the speech at a pause in its middle third: the longest gap between
+words when the source has word timings, otherwise the quietest 100 ms. `languages` on a
+condition works with any operations, not only `insert`: a condition without it gets
+every phrase.
+
+The clip keeps a truth for both: `language_spans` gives the language of every speech
+span (see below), and `reference` is the two transcripts joined in order for `start` and
+`end`. For `middle` the reference is left out, because without knowing which words fall
+before the cut the transcript cannot be cut at the same place.
+
+Two cautions. If the corpus is parallel (FLEURS reads the same sentences in every
+language), take the pool from another split than the speech, or a phrase may get its
+own translation inserted. And the inserted phrase is spoken by someone else: a change of
+voice and recording comes with the change of language, which makes the switch easier to
+hear than in a real call, where one person switches. Read the results as an upper bound.
+Public corpora of one speaker switching are on other language pairs (Hindi-English,
+Mandarin-English) or under non-commercial licenses.
 
 ### 4. Add your own logic
 
@@ -593,6 +637,11 @@ What the fields mean:
   and each has `channel`, its own `speech_segments`, and that speaker's `reference` and
   `meta.speaker`. `group_id` is the call, so the two sides can be put back together.
   paribus reads a record with `channel` as that channel of the file alone.
+- A clip with an `insert` has `language_spans`, the language of each of its speech
+  spans: `[[0.0, 2.1, "en"], [2.6, 9.4, "fr"]]`. `language` stays the phrase's own, the
+  one most of the clip is in. `meta` says what was inserted: `insert_language`,
+  `insert_at`, `insert_seconds`, `insert_gap` and `insert_id` (the phrase, like
+  `background_id`). Other clips have no `language_spans`.
 - Pieces of a `split` also have `group_id` (the whole clip, `<condition>/<source>/<id>`),
   `offset` (seconds into it) and `meta.split_part`. Their `speech_segments` are local:
   add `offset` to get time in the whole clip. `reference` is still the whole phrase's,
@@ -628,6 +677,10 @@ What to do with it:
 - `recipes/t0-components.yaml`: the set used to choose the VAD, tagger, LID and local ASR.
   English and Russian speech, 13 conditions with speech and 4 without, about 1,500 clips.
 - `recipes/t0-long.yaml`: long LibriSpeech clips (30 s to 5 min) under 5 conditions.
+- `recipes/t0-lid.yaml`: the set used to choose the LID. 30 FLEURS phrases in each of
+  English, Spanish, Portuguese, German, French, Chinese and Japanese (the same sentences
+  in every language), under `clean`, noise, music, `telephone`, `opus12k` and 3 s pieces,
+  plus English inserted at the start, middle or end of the non-English phrases.
 - `recipes/t0-stereo.yaml`: 30 two-speaker LibriSpeech calls (30 s to 2 min, with
   interruptions), one speaker per channel, under 5 conditions: `clean`, `bleed`,
   `noise_snr10`, `telephone` and `telephone_bleed`.

@@ -1,0 +1,80 @@
+# T0 language-ID test set: which LID to pick, and whether it notices a switch of language.
+# FLEURS reads the same sentences in every language, so the languages are compared on the
+# same content. English phrases are put into the other languages at the start, the middle
+# or the end, as a caller switches language; the inserted speaker is someone else, which
+# makes the switch easier to hear than in a real call (see the testsets README).
+# The FLEURS revision is a commit of refs/convert/parquet; every language below is a
+# folder of it, read with `data_dir`.
+name: t0-lid
+seed: 20261129
+sample_rate: 16000
+
+speech:
+  - source: &fleurs
+      type: hf
+      name: fleurs_en
+      dataset: google/fleurs
+      revision: 168de341b3db6859a9bac1c50a2ef5e3b47647e0
+      data_dir: en_us
+      split: test
+      text_column: raw_transcription
+      transcripts: reference
+      meta_columns: [gender]
+      language: en
+      license: CC-BY-4.0
+    take: 30
+    duration: [3, 20]
+  - {source: {<<: *fleurs, name: fleurs_es, data_dir: es_419, language: es}, take: 30, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_pt, data_dir: pt_br, language: pt}, take: 30, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_de, data_dir: de_de, language: de}, take: 30, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_fr, data_dir: fr_fr, language: fr}, take: 30, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_zh, data_dir: cmn_hans_cn, language: zh}, take: 30, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_ja, data_dir: ja_jp, language: ja}, take: 30, duration: [3, 20]}
+
+inserts:
+  english:
+    # Another split than the speech: FLEURS is parallel, and a test phrase must not get
+    # its own English translation inserted into it.
+    source: {<<: *fleurs, name: fleurs_en_insert, split: validation}
+    duration: [1.5, 7]
+
+backgrounds:
+  music:
+    source:
+      type: hf
+      name: musan_music
+      dataset: Akiki-AI/akiki-vad-silero623-v1-musan-music-cc-by-3.0
+      revision: 20f2d02ac697dc7bb56bed8e7c2012072ea3fa20
+      split: train
+      id_column: sample_id
+      license: CC-BY-3.0
+  noise:
+    source:
+      type: hf
+      name: musan_noise
+      dataset: Akiki-AI/akiki-vad-silero623-v1-musan-noise
+      revision: 4eff67313a8e62bb6d054af54593f038d267c90f
+      split: train
+      id_column: sample_id
+      meta_columns: [audio_license]
+      license: per-recording
+    license_column: audio_license
+    licenses: [CC-BY-4.0, CC-BY-3.0, public-domain]
+
+conditions:
+  - name: clean
+  - {name: noise_snr10, ops: [{mix: {background: noise, snr_db: 10}}]}
+  - {name: music_snr10, ops: [{mix: {background: music, snr_db: 10}}]}
+  - {name: telephone, ops: [{resample: 8000}, {codec: pcm_mulaw}]}
+  - {name: opus12k, ops: [{codec: {name: opus, bitrate: 12000}}]}
+  # Short pieces: how much speech does the LID need?
+  - {name: split3, ops: [{split: 3}]}
+  - name: switch_en_start
+    languages: [es, pt, de, fr, zh, ja]
+    ops: [{insert: {pool: english, at: start}}]
+  - name: switch_en_middle
+    languages: [es, pt, de, fr, zh, ja]
+    ops: [{insert: {pool: english, at: middle}}]
+  - name: switch_en_end
+    languages: [es, pt, de, fr, zh, ja]
+    ops: [{insert: {pool: english, at: end}}]
