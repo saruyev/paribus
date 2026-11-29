@@ -48,3 +48,24 @@ jobs:
 
       - name: Test
         run: make test
+
+  whisper-sidecar:
+    name: whisper.cpp sidecar protocol (stub libwhisper)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Only whisper.h and json.hpp are used: the stub stands in for the library.
+      WHISPER_CPP_TAG: v1.9.6
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: whisper.cpp checkout
+        run: git clone --depth 1 --branch "$WHISPER_CPP_TAG" https://github.com/ggml-org/whisper.cpp "$RUNNER_TEMP/whisper.cpp"
+
+      - name: Test
+        run: WHISPER_CPP_DIR="$RUNNER_TEMP/whisper.cpp" uv run --frozen --only-group dev pytest tests/integration/test_whisper_sidecar.py

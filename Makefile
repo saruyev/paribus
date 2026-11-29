@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid whisper-sidecar demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -17,6 +17,17 @@ test:
 
 test-integration:
 	uv run pytest tests/integration
+
+# The whisper.cpp sidecar, built from your checkout with your flags, e.g.
+# `make whisper-sidecar WHISPER_CPP_DIR=~/src/whisper.cpp CMAKE_ARGS="-DGGML_CUDA=ON"`.
+WHISPER_CPP_DIR ?=
+CMAKE_ARGS ?=
+SIDECAR_BUILD ?= build/whisper-sidecar
+
+whisper-sidecar:
+	cmake -S native/whisper_shim -B $(SIDECAR_BUILD) -DWHISPER_CPP_DIR=$(WHISPER_CPP_DIR) \
+		-DCMAKE_BUILD_TYPE=Release $(CMAKE_ARGS)
+	cmake --build $(SIDECAR_BUILD) --config Release
 
 # Built test sets and benchmark results live outside the repo; override on the command line,
 # e.g. `make testsets FORCE=1` to rebuild, or `make bench-vad GRID=my-grid.yaml`.
