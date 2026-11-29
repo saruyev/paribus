@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -24,6 +24,7 @@ DATA ?= $(HOME)/.cache/paribus
 RECIPES ?= testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml
 SETS ?= t0-components t0-long t0-stereo
 GRID ?= bench/grids/vad-t0.yaml
+TAGGER_GRID ?= bench/grids/tagger-t0.yaml
 FORCE ?=
 
 testsets:
@@ -34,6 +35,10 @@ testsets:
 bench-vad:
 	uv run python -m bench.vad $(foreach set,$(SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
 		--grid $(GRID) --out $(DATA)/bench/$(basename $(notdir $(GRID)))
+
+bench-tagger:
+	uv run python -m bench.tagger $(foreach set,$(SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
+		--grid $(TAGGER_GRID) --out $(DATA)/bench/$(basename $(notdir $(TAGGER_GRID)))
 
 demo:
 	uv run paribus demo

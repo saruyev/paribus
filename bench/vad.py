@@ -15,24 +15,18 @@ run, where and with which package versions).
 """
 
 import argparse
-import csv
-import importlib
 import json
-import platform
-import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
-from importlib import metadata
 from pathlib import Path
 from typing import Annotated, Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
 from paribus.engine.audio import load_audio
-from paribus.engine.data import build_source
 from paribus.engine.features.vad import Span, Vad, VadConfig, build_vad, union
 from paribus.engine.features.vad_eval import (
     ClipScore,
@@ -44,8 +38,6 @@ from paribus.engine.features.vad_eval import (
 )
 from paribus.engine.types import SampleRecord
 
-# A dotted Python module name, as `plugins` lists them.
-_MODULE = r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
 # Packages whose versions decide the results, recorded in run.json.
 _PACKAGES = ("silero-vad", "onnxruntime", "webrtcvad-wheels", "torch", "numpy", "soxr", "av")
 
@@ -71,17 +63,16 @@ class Grid(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    plugins: list[Annotated[str, Field(pattern=_MODULE)]] = Field(default_factory=list)
+    plugins: list[Annotated[str, Field(pattern=MODULE)]] = Field(default_factory=list)
     scoring: ScoringConfig = ScoringConfig()
     vads: list[dict[str, Any]] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _unique_labels(self) -> "Grid":
         """Reject two VADs with one label: their results would land in one row."""
-        labels = [_label(raw) for raw in self.vads]
-        repeated = sorted({label for label in labels if labels.count(label) > 1})
-        if repeated:
-            raise ValueError(f"VAD labels must be unique, repeated: {', '.join(repeated)}")
+        twice = repeated([_label(raw) for raw in self.vads])
+        if twice:
+            raise ValueError(f"VAD labels must be unique, repeated: {', '.join(twice)}")
         return self
 
 
@@ -128,14 +119,13 @@ def load_grid(path: Path) -> Grid:
     with path.open(encoding="utf-8") as handle:
         raw = yaml.safe_load(handle)
     grid = Grid.model_validate(raw)
-    _import_plugins(grid.plugins, path.resolve().parent)
+    import_plugins(grid.plugins, path.resolve().parent)
     return grid
 
 
 def iter_records(manifest: Path, run: _Run) -> Iterator[SampleRecord]:
     """Yield the scorable records of one test set; those without truth are counted."""
-    source = build_source({"type": "manifest", "path": manifest, "license": "see sources.json"})
-    for record in source.records():
+    for record in read_records(manifest):
         if record.speech_segments is None:
             run.skipped += 1
             continue
@@ -167,20 +157,12 @@ def summary_rows(run: _Run) -> list[dict[str, Any]]:
     ]
 
 
-def write_summary(rows: list[dict[str, Any]], path: Path) -> None:
-    """Write the summary rows as CSV; a value missing for lack of data is an empty cell."""
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]) if rows else ["set"])
-        writer.writeheader()
-        writer.writerows(rows)
-
-
 def print_table(rows: list[dict[str, Any]]) -> None:
     """Print the headline numbers of every row, `-` where there is no basis for one."""
     columns = ("f1", "recall_bounds", "false_alarm_rate", "false_trigger_rate", "rtf")
     print(f"{'set':<16}{'condition':<22}{'vad':<14}" + "".join(f"{c:>19}" for c in columns))
     for row in rows:
-        cells = "".join(f"{_cell(row[c]):>19}" for c in columns)
+        cells = "".join(f"{cell(row[c]):>19}" for c in columns)
         print(f"{row['set']:<16}{row['condition']:<22}{row['vad']:<14}{cells}")
 
 
@@ -191,10 +173,7 @@ def write_run(grid: Grid, manifests: list[Path], run: _Run, path: Path) -> None:
         "manifests": [str(manifest.resolve()) for manifest in manifests],
         "scored": len(run.scores),
         "skipped_without_truth": run.skipped,
-        "git_sha": _git_sha(),
-        "packages": {name: _version(name) for name in _PACKAGES},
-        "python": platform.python_version(),
-        "machine": f"{platform.system()} {platform.machine()} {platform.processor()}".strip(),
+        **run_info(_PACKAGES),
     }
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
@@ -222,7 +201,7 @@ def main() -> None:
             for record in iter_records(manifest, run):
                 run_clip(manifest.parent.name, record, run, out)
     rows = summary_rows(run)
-    write_summary(rows, args.out / "summary.csv")
+    write_csv(rows, args.out / "summary.csv")
     print_table(rows)
     write_run(grid, args.manifest, run, args.out / "run.json")
     print(f"scored {len(run.scores)} clip runs, skipped {run.skipped} records; wrote {args.out}")
@@ -253,52 +232,6 @@ def _clip_line(
 def _label(raw: dict[str, Any]) -> str:
     """Return the report label of VAD settings, as `VadConfig.label` would."""
     return VadConfig(type=str(raw.get("type", "")), name=raw.get("name")).label
-
-
-def _cell(value: float | None) -> str:
-    """Format one number of the console table."""
-    return "-" if value is None else f"{value:.4f}"
-
-
-def _import_plugins(names: list[str], folder: Path) -> None:
-    """Import each module, looking in `folder` too, so their `register_vad` calls run.
-
-    Raises:
-        ImportError: If a module is not found; an import failing inside it is raised as it is.
-    """
-    sys.path.insert(0, str(folder))
-    try:
-        for name in names:
-            try:
-                importlib.import_module(name)
-            except ModuleNotFoundError as error:
-                missing = error.name or ""
-                if name != missing and not name.startswith(missing + "."):
-                    raise
-                raise ImportError(
-                    f"grid plugin {name!r} not found on sys.path or in {folder}"
-                ) from error
-    finally:
-        sys.path.remove(str(folder))
-
-
-def _git_sha() -> str | None:
-    """Return the commit the code runs from, or None outside a git checkout."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-        )
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return result.stdout.strip()
-
-
-def _version(package: str) -> str | None:
-    """Return an installed package's version, or None if it is not installed."""
-    try:
-        return metadata.version(package)
-    except metadata.PackageNotFoundError:
-        return None
 
 
 if __name__ == "__main__":

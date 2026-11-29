@@ -43,6 +43,10 @@ vad = [
     "webrtcvad-wheels>=2.0.14",
     # torch comes with silero-vad; its build is chosen by the extras below.
 ]
+tagger = [
+    "transformers>=5.24",
+    # torch is needed too; its build is chosen by the extras below.
+]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
 # A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
@@ -69,7 +73,10 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PLR0913"]  # PLR0913: at most 5 arguments
+
+[tool.ruff.lint.per-file-ignores]
+"src/paribus/engine/features/vendor/**" = ["PLR0913"]  # the author's signatures, kept as they are
 
 [tool.mypy]
 python_version = "3.13"

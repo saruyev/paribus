@@ -9,6 +9,11 @@ depends on it. It reads test sets as ordinary paribus manifests and calls compon
 through the same protocols paribus uses, so a VAD that scores well here is the exact
 object paribus will run later.
 
+Benchmarks:
+
+- **VAD**: this page.
+- **Audio taggers** (music, noise and speech scores): [tagger.md](tagger.md).
+
 ## Why
 
 A VAD fails in two directions, and both are expensive:

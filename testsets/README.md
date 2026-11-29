@@ -603,6 +603,10 @@ What to do with it:
 - **Run your pipeline or model on it with paribus.** It is a `manifest` source:
   `{type: manifest, path: <out>/<name>/manifest.jsonl, license: ...}`. Then compare
   quality, hallucinations and VAD errors per `meta.condition`.
+- **Score components on it with [`bench`](../bench/README.md):** VADs against
+  `speech_segments`, audio taggers against the backgrounds you mixed in
+  ([tagger guide](../bench/tagger.md)). `make bench-vad` and `make bench-tagger` run
+  them on the shipped sets.
 - **Or look at it yourself.** The files are plain wav, and the manifest loads into
   anything:
 

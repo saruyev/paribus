@@ -13,7 +13,20 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from paribus.engine.audio import AudioData, Samples
+from paribus.engine.audio import AudioData, per_channel
+
+__all__ = [
+    "SileroConfig",
+    "Span",
+    "Vad",
+    "VadConfig",
+    "WebRtcConfig",
+    "build_vad",
+    "frames_to_spans",
+    "per_channel",
+    "register_vad",
+    "union",
+]
 
 # A speech span in seconds from the start of the audio: (start, end), start <= end.
 type Span = tuple[float, float]
@@ -95,19 +108,6 @@ def frames_to_spans(pairs: Iterable[tuple[int, int]], sample_rate: int) -> list[
     would cost a 10 ms metric up to 50 ms on each edge).
     """
     return [(start / sample_rate, end / sample_rate) for start, end in pairs]
-
-
-def per_channel(
-    audio: AudioData, sample_rate: int, detect: Callable[[Samples], list[Span]]
-) -> list[list[Span]]:
-    """Run a one-channel detector on every channel of a copy of `audio` at `sample_rate`.
-
-    This is the usual body of `Vad.speech`: `detect` gets one channel, shaped (frames,),
-    at the rate its model needs, and returns spans in seconds. `audio` itself is not
-    changed.
-    """
-    copy = audio.resampled(sample_rate)
-    return [detect(channel) for channel in copy.samples]
 
 
 def union(channels: Iterable[Iterable[Span]]) -> list[Span]:
