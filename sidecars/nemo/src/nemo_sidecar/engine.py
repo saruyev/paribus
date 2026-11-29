@@ -188,6 +188,7 @@ class NemoEngine:
             "model": {
                 "path": source.model,
                 "revision": source.revision,
+                "commit": snapshot_commit(Path(source.checkpoint)),
                 "checkpoint": source.checkpoint,
                 "class": type(self._model).__name__,
             },
@@ -255,6 +256,17 @@ def checkpoint(source: Source, download: Callable[..., str]) -> Path:
     return found[0]
 
 
+def snapshot_commit(path: Path) -> str:
+    """The repo commit a checkpoint was downloaded at: its Hugging Face snapshot folder.
+
+    `revision` may be a branch (`main`) that moves; the snapshot's sha is what was run.
+    A local file outside the Hugging Face cache has none: "unknown".
+    """
+    if path.parent.parent.name == "snapshots":
+        return path.parent.name
+    return "unknown"
+
+
 def load_engine(source: Source) -> NemoEngine:
     """Import NeMo, load the model on its device, and wrap it; slow, done before `hello`."""
     import nemo
@@ -264,7 +276,15 @@ def load_engine(source: Source) -> NemoEngine:
     from omegaconf import OmegaConf
 
     path = checkpoint(source, snapshot_download)
-    model = ASRModel.restore_from(str(path), map_location=torch.device(source.device))
+    try:
+        model = ASRModel.restore_from(str(path), map_location=torch.device(source.device))
+    except TypeError as error:
+        if "MPS" not in str(error):
+            raise
+        raise RuntimeError(
+            f"{source.model} holds float64 tensors, which MPS does not support; "
+            "run it with --device cpu or cuda"
+        ) from error
     model.eval()
     library = Library(
         versions={
@@ -273,7 +293,9 @@ def load_engine(source: Source) -> NemoEngine:
             "cuda": str(torch.version.cuda),
         },
         prompted=EncDecMultiTaskModel,
-        to_dict=lambda config: OmegaConf.to_container(config, resolve=True),
+        # Enums (BlankLMScoreMode) as their names: JSON has no enums, and NeMo turns the
+        # names back into enums when it merges the config.
+        to_dict=lambda config: OmegaConf.to_container(config, resolve=True, enum_to_str=True),
         to_config=OmegaConf.create,
         inference=torch.inference_mode,
     )

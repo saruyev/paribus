@@ -18,6 +18,7 @@ from nemo_sidecar.engine import (
     flat,
     parse_request,
     segments,
+    snapshot_commit,
     with_overrides,
 )
 from paribus_sidecar import RequestError
@@ -175,3 +176,10 @@ def test_the_command_line_gives_the_source() -> None:
     """Model, revision, device and languages."""
     source = parse_args(["--model", "m", "--device", "cuda", "--languages", "en, es"])
     assert source == Source("m", "main", "cuda", ("en", "es"))
+
+
+def test_the_commit_is_the_snapshot_folder_or_unknown(tmp_path: Path) -> None:
+    """A Hugging Face snapshot names the sha that ran; a file of yours has none."""
+    cached = tmp_path / "models--nvidia--x" / "snapshots" / "541d1f99" / "x.nemo"
+    assert snapshot_commit(cached) == "541d1f99"
+    assert snapshot_commit(tmp_path / "mine.nemo") == "unknown"
