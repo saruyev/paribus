@@ -31,16 +31,17 @@ run, the runtime and settings every model reported, the skips, and the machine).
 
 import argparse
 import json
+import random
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from itertools import product
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
 from bench.lid import bucket_of, combine
@@ -84,6 +85,34 @@ class LidSource(BaseModel):
     allowed: list[str] | None = Field(default=None, min_length=1)
     threshold: float = Field(default=0.5, ge=0, lt=1)
 
+    @field_validator("clips")
+    @classmethod
+    def _home(cls, value: Path) -> Path:
+        """Expand `~`, so a grid can name the default results folder."""
+        return value.expanduser()
+
+
+class SampleConfig(BaseModel):
+    """Run a few clips of every stratum instead of every clip.
+
+    A random sample of a whole set over-represents its biggest strata; a fixed number per
+    stratum keeps every condition and language in the table. The same seed picks the
+    same clips, so two grids run on the same sample.
+
+    Attributes:
+        per: What a stratum is keyed by.
+        n: Clips per stratum (all of them where a stratum has fewer).
+        seed: Which clips are picked.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    per: list[Literal["set", "condition", "language"]] = Field(
+        default=["set", "condition", "language"], min_length=1
+    )
+    n: int = Field(ge=1)
+    seed: int = 0
+
 
 class HybridConfig(BaseModel):
     """When `hybrid` overrules the model: its own language probability below this."""
@@ -101,6 +130,7 @@ class Grid(BaseModel):
         modes: The language sources to compare, see the module docstring.
         lid: The LID run `forced-lid` and `hybrid` read; required by them.
         hybrid: When `hybrid` overrules the model.
+        sample: A few clips per stratum instead of all; None runs every clip.
         models: Model settings as `build_asr` takes them; labels must be unique.
     """
 
@@ -110,6 +140,7 @@ class Grid(BaseModel):
     modes: list[Mode] = Field(default=["auto", "oracle"], min_length=1)
     lid: LidSource | None = None
     hybrid: HybridConfig = HybridConfig()
+    sample: SampleConfig | None = None
     models: list[dict[str, Any]] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -232,7 +263,33 @@ def read_clips(manifests: list[Path], grid: Grid) -> list[Clip]:
         for record in read_records(manifest):
             language = answers.get((set_name, record.id, record.channel))
             clips.append(Clip(set_name, record, language))
-    return clips
+    return sampled(clips, grid.sample) if grid.sample else clips
+
+
+def sampled(clips: list[Clip], sample: SampleConfig) -> list[Clip]:
+    """Up to `sample.n` clips of every stratum, picked by the seed, in their set order.
+
+    Each stratum is shuffled with its own seed made of `sample.seed` and its key, so
+    adding a set or a condition does not change which clips the others get.
+    """
+    strata: dict[tuple[str, ...], list[Clip]] = {}
+    for clip in clips:
+        strata.setdefault(_stratum(clip, sample.per), []).append(clip)
+    picked: set[int] = set()
+    for key, members in strata.items():
+        chosen = random.Random(f"{sample.seed}:{key}").sample(members, min(sample.n, len(members)))
+        picked.update(id(clip) for clip in chosen)
+    return [clip for clip in clips if id(clip) in picked]
+
+
+def _stratum(clip: Clip, per: Sequence[str]) -> tuple[str, ...]:
+    """A clip's stratum: its set, condition and language, as `per` asks."""
+    values = {
+        "set": clip.set_name,
+        "condition": str(clip.record.meta.get("condition", "")),
+        "language": clip.record.language or "none",
+    }
+    return tuple(values[name] for name in per)
 
 
 def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:

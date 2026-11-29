@@ -14,6 +14,7 @@ Benchmarks:
 - **VAD**: this page.
 - **Audio taggers** (music, noise and speech scores): [tagger.md](tagger.md).
 - **Language ID** (which language a clip is in, and where it switches): [lid.md](lid.md).
+- **Speech recognition** (models, runtimes and where the language comes from): [asr.md](asr.md).
 
 ## Why
 

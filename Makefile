@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid bench-asr whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -45,6 +45,8 @@ GRID ?= bench/grids/vad-t0.yaml
 TAGGER_GRID ?= bench/grids/tagger-t0.yaml
 LID_SETS ?= t0-lid
 LID_GRID ?= bench/grids/lid-t0.yaml
+ASR_SETS ?= t0-lid t0-components t0-long
+ASR_GRID ?= bench/grids/asr-t0.yaml
 FORCE ?=
 
 testsets:
@@ -63,6 +65,10 @@ bench-tagger:
 bench-lid:
 	uv run python -m bench.lid $(foreach set,$(LID_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
 		--grid $(LID_GRID) --out $(DATA)/bench/$(basename $(notdir $(LID_GRID)))
+
+bench-asr:
+	uv run python -m bench.asr $(foreach set,$(ASR_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
+		--grid $(ASR_GRID) --out $(DATA)/bench/$(basename $(notdir $(ASR_GRID)))
 
 demo:
 	uv run paribus demo

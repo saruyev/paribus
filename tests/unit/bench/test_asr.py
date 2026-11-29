@@ -211,3 +211,16 @@ def test_modes_that_read_a_lid_run_need_one() -> None:
     """forced-lid without `lid` is refused when the grid is read, not mid-run."""
     with pytest.raises(ValidationError, match="need a `lid` source"):
         bench.Grid.model_validate({"modes": ["forced-lid"], "models": [{"type": "parrot"}]})
+
+
+def test_a_sample_keeps_every_stratum_and_the_same_seed_the_same_clips(tmp_path: Path) -> None:
+    """Two clips per condition out of five and one: every condition stays, picks repeat."""
+    rows = [(f"a{i}", {"meta": {"condition": "clean"}}) for i in range(5)]
+    manifest = _test_set(tmp_path / "t0", [*rows, ("m", {"meta": {"condition": "music"}})])
+    grid = bench.Grid.model_validate(
+        {"sample": {"n": 2, "per": ["condition"]}, "models": [{"type": "parrot"}]}
+    )
+    first = [c.record.id for c in bench.read_clips([manifest], grid)]
+    again = [c.record.id for c in bench.read_clips([manifest], grid)]
+    assert first == again
+    assert len(first) == 3 and "m" in first
