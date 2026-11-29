@@ -16,7 +16,7 @@ from bench import asr as bench
 from paribus.engine.audio import AudioData
 from paribus.engine.features import asr as asr_module
 from paribus.engine.features.asr import AsrConfig, register_asr
-from paribus.engine.types import Transcript
+from paribus.engine.types import TextSegment, Transcript
 
 
 class _ParrotConfig(AsrConfig):
@@ -220,7 +220,72 @@ def test_a_sample_keeps_every_stratum_and_the_same_seed_the_same_clips(tmp_path:
     grid = bench.Grid.model_validate(
         {"sample": {"n": 2, "per": ["condition"]}, "models": [{"type": "parrot"}]}
     )
-    first = [c.record.id for c in bench.read_clips([manifest], grid)]
-    again = [c.record.id for c in bench.read_clips([manifest], grid)]
+    first = [unit[0].record.id for unit in bench.read_clips([manifest], grid)]
+    again = [unit[0].record.id for unit in bench.read_clips([manifest], grid)]
     assert first == again
     assert len(first) == 3 and "m" in first
+
+
+class _Halves:
+    """A fake ASR that hears one word per call, in turn: `hola`, then `mundo`."""
+
+    def __init__(self, config: AsrConfig) -> None:
+        """Count calls."""
+        self.heard = iter(["hola", "mundo", "hola", "mundo"])
+
+    languages = ("es",)
+    forces_language = True
+
+    def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]:
+        """The next word, at 0.2-0.6 s of the piece, 10 ms of engine time."""
+        word = next(self.heard)
+        segment = TextSegment(start=0.2, end=0.6, text=word)
+        heard = Transcript(
+            text=word, segments=[segment], language="es", signals={"engine_ms": 10.0}
+        )
+        return [heard for _ in audio.samples]
+
+    def runtime(self) -> dict[str, str]:
+        """A fake framework."""
+        return {"framework": "halves"}
+
+    def settings(self) -> dict[str, Any]:
+        """Nothing to set."""
+        return {}
+
+    def close(self) -> None:
+        """Nothing to free."""
+
+
+def test_pieces_of_a_recording_are_joined_and_scored_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two 1 s pieces of `hola mundo`: one clip of 2 s, right, segments on one timeline."""
+    register_asr("halves", AsrConfig, _Halves)
+    piece = {"language": "es", "reference": "hola mundo", "group_id": "split3/s1"}
+    manifest = _test_set(
+        tmp_path / "t0",
+        [
+            ("s1-001", piece | {"offset": 1.0, "meta": {"condition": "split3"}}),
+            ("s1-000", piece | {"offset": 0.0, "meta": {"condition": "split3"}}),
+            ("whole", {"language": "es", "reference": "hola", "meta": {"condition": "clean"}}),
+        ],
+    )
+    grid = bench.Grid.model_validate(
+        {"models": [{"type": "halves", "languages": ["es"]}], "modes": ["oracle"]}
+    )
+    found = bench.read_clips([manifest], grid)
+    assert [[c.record.id for c in unit] for unit in found] == [["s1-000", "s1-001"], ["whole"]]
+    out = tmp_path / "out"
+    argv = ["bench.asr", "--grid", str(tmp_path / "grid.yaml"), "--out", str(out)]
+    (tmp_path / "grid.yaml").write_text(
+        "modes: [oracle]\nmodels: [{type: halves, languages: [es]}]\n"
+    )
+    monkeypatch.setattr(sys, "argv", [*argv, "--manifest", str(manifest)])
+    bench.main()
+    split = _row(_rows(out), mode="oracle", condition="split3")
+    assert (split["clips"], float(split["error_rate"])) == ("1", 0.0)
+    assert float(split["rtf"]) == pytest.approx(0.01)  # 20 ms over 2 s
+    [group, _] = [json.loads(line) for line in (out / "clips.jsonl").read_text().splitlines()]
+    assert (group["id"], group["duration"]) == ("split3/s1", 2.0)
+    assert [p["offset"] for p in group["pieces"]] == [0.0, 1.0]

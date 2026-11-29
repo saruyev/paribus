@@ -23,6 +23,11 @@ A clip the mode has no language for (music in `oracle`), or whose language the m
 does not know, is skipped in that mode and counted in `run.json`. A model that cannot be
 told the language runs `auto` only.
 
+Records with an `offset` are pieces of one recording, cut by the pipeline (a set's
+`split3` condition): each piece is transcribed on its own, as the pipeline sends it, and
+the pieces of a group are joined in `offset` order and scored once against the group's
+reference. A group is one clip in every count, sampled whole, its length their sum.
+
 The run writes `clips.jsonl` (every transcript, per channel, so it can be rescored
 without running the models again), `summary.csv` (one row per set, model, mode,
 condition, language and duration bucket, each also as `all`) and `run.json` (what was
@@ -170,12 +175,17 @@ class Clip:
     lid_language: str | None
 
 
+# What a model is scored on: one record, or the pieces of one group in `offset` order.
+type Unit = tuple[Clip, ...]
+
+
 @dataclass(frozen=True)
 class Scored:
     """One clip as one model transcribed it in one mode.
 
     Attributes:
-        clip: The clip.
+        clip: The clip; for a group, its first piece, which stands for the group's set,
+            condition, language and reference.
         model: The model's label.
         mode: The language source.
         score: How it did.
@@ -195,14 +205,14 @@ class _Run:
 
     Attributes:
         grid: The validated grid.
-        clips: Every record of every set, in order.
+        units: What is scored: every record of every set, pieces grouped, in order.
         scored: Every clip a model ran, by model and mode.
         skipped: Clips left out, by (model, mode, reason).
         models: Per model, what it ran on and the settings it applied.
     """
 
     grid: Grid
-    clips: list[Clip]
+    units: list[Unit]
     scored: list[Scored] = field(default_factory=list)
     skipped: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     models: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -254,8 +264,9 @@ def lid_languages(source: LidSource) -> dict[tuple[str, str, int | None], str | 
     return answers
 
 
-def read_clips(manifests: list[Path], grid: Grid) -> list[Clip]:
-    """Every record of every set, with the external LID's language when the grid has one."""
+def read_clips(manifests: list[Path], grid: Grid) -> list[Unit]:
+    """Every record of every set, pieces grouped, with the external LID's language (per
+    record, as the LID bench judged it) when the grid has one."""
     answers = lid_languages(grid.lid) if grid.lid else {}
     clips = []
     for manifest in manifests:
@@ -263,23 +274,47 @@ def read_clips(manifests: list[Path], grid: Grid) -> list[Clip]:
         for record in read_records(manifest):
             language = answers.get((set_name, record.id, record.channel))
             clips.append(Clip(set_name, record, language))
-    return sampled(clips, grid.sample) if grid.sample else clips
+    found = units(clips)
+    return sampled(found, grid.sample) if grid.sample else found
 
 
-def sampled(clips: list[Clip], sample: SampleConfig) -> list[Clip]:
-    """Up to `sample.n` clips of every stratum, picked by the seed, in their set order.
+def units(clips: list[Clip]) -> list[Unit]:
+    """Group the pieces of a recording (records with an `offset`) by set and `group_id`.
 
-    Each stratum is shuffled with its own seed made of `sample.seed` and its key, so
-    adding a set or a condition does not change which clips the others get.
+    A group sits where its first piece was, its pieces in `offset` order; every other
+    record is a unit of its own. Channels of a file share a `group_id` too, but have no
+    offset: they are separate tracks, not pieces, and stay apart.
     """
-    strata: dict[tuple[str, ...], list[Clip]] = {}
+    found: list[list[Clip]] = []
+    groups: dict[tuple[str, str], list[Clip]] = {}
     for clip in clips:
-        strata.setdefault(_stratum(clip, sample.per), []).append(clip)
+        record = clip.record
+        if record.offset is None or record.group_id is None:
+            found.append([clip])
+            continue
+        key = (clip.set_name, record.group_id)
+        if key not in groups:
+            groups[key] = []
+            found.append(groups[key])
+        groups[key].append(clip)
+    return [tuple(sorted(unit, key=lambda c: c.record.offset or 0.0)) for unit in found]
+
+
+def sampled(found: list[Unit], sample: SampleConfig) -> list[Unit]:
+    """Up to `sample.n` units of every stratum, picked by the seed, in their set order.
+
+    A group is picked whole, in the stratum of its first piece. Each stratum is shuffled
+    with its own seed made of `sample.seed` and its key, so adding a set or a condition
+    does not change which units the others get.
+    """
+    strata: dict[tuple[str, ...], list[Unit]] = {}
+    for unit in found:
+        strata.setdefault(_stratum(unit[0], sample.per), []).append(unit)
     picked: set[int] = set()
     for key, members in strata.items():
         chosen = random.Random(f"{sample.seed}:{key}").sample(members, min(sample.n, len(members)))
-        picked.update(id(clip) for clip in chosen)
-    return [clip for clip in clips if id(clip) in picked]
+        picked.update(id(unit) for unit in chosen)
+    return [unit for unit in found if id(unit) in picked]
 
 
 def _stratum(clip: Clip, per: Sequence[str]) -> tuple[str, ...]:
@@ -292,29 +327,64 @@ def _stratum(clip: Clip, per: Sequence[str]) -> tuple[str, ...]:
     return tuple(values[name] for name in per)
 
 
+@dataclass(frozen=True)
+class _Piece:
+    """One record as the model transcribed it in one mode.
+
+    Attributes:
+        clip: The record.
+        transcripts: One per channel.
+        wall_ms: The bench's time around `transcribe`, both runs for a hybrid rerun.
+        rerun: For `hybrid`, whether the LID overruled the model.
+        duration_s: The record's length.
+    """
+
+    clip: Clip
+    transcripts: list[Transcript]
+    wall_ms: float
+    rerun: bool
+    duration_s: float
+
+
 def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:
-    """Run one model on every clip in every mode, then record what it ran on."""
-    for clip, mode in product(run.clips, run.grid.modes):
-        skip = _skip_reason(asr, clip, mode)
+    """Run one model on every unit in every mode, then record what it ran on.
+
+    A unit is skipped in a mode, and counted once, if any of its pieces is.
+    """
+    for unit, mode in product(run.units, run.grid.modes):
+        skip = next((r for r in (_skip_reason(asr, clip, mode) for clip in unit) if r), "")
         if skip:
             run.skipped[(label, mode, skip)] += 1
             continue
-        audio = load_audio(clip.record)
-        transcripts, wall_ms, rerun = _transcribe(asr, clip, mode, audio, run.grid)
-        record = clip.record
-        has_speech = (
-            bool(record.speech_segments)
-            if record.speech_segments is not None
-            else bool(record.reference)
-        )
-        joined = _joined(transcripts)
+        pieces = [_run_piece(asr, clip, mode, run.grid) for clip in unit]
+        record = unit[0].record
         asr_clip = AsrClip(
-            record.language, record.reference, has_speech, joined, audio.duration, wall_ms
+            language=record.language,
+            reference=record.reference,
+            has_speech=any(_has_speech(clip.record) for clip in unit),
+            transcript=_stitched(pieces),
+            duration_s=sum(piece.duration_s for piece in pieces),
+            wall_ms=sum(piece.wall_ms for piece in pieces),
         )
-        run.scored.append(Scored(clip, label, mode, score_clip(asr_clip), rerun))
-        out.write(json.dumps(_clip_line(run.scored[-1], transcripts)) + "\n")
+        rerun = any(piece.rerun for piece in pieces)
+        run.scored.append(Scored(unit[0], label, mode, score_clip(asr_clip), rerun))
+        out.write(json.dumps(_clip_line(run.scored[-1], pieces)) + "\n")
         out.flush()  # so a long run's progress shows in the file as it goes
     run.models[label] = {"runtime": asr.runtime(), "settings": asr.settings()}
+
+
+def _run_piece(asr: Asr, clip: Clip, mode: str, grid: Grid) -> _Piece:
+    """Load one record and transcribe it in `mode`."""
+    audio = load_audio(clip.record)
+    transcripts, wall_ms, rerun = _transcribe(asr, clip, mode, audio, grid)
+    return _Piece(clip, transcripts, wall_ms, rerun, audio.duration)
+
+
+def _has_speech(record: SampleRecord) -> bool:
+    """Whether a record holds speech: its truth spans say so, or else its reference."""
+    if record.speech_segments is not None:
+        return bool(record.speech_segments)
+    return bool(record.reference)
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:
@@ -491,12 +561,46 @@ def _joined(transcripts: list[Transcript]) -> Transcript:
     return Transcript(text=text, signals=signals, language=transcripts[0].language)
 
 
-def _clip_line(item: Scored, transcripts: list[Transcript]) -> dict[str, Any]:
-    """Return one `clips.jsonl` line: the record, the model and mode, every transcript."""
+def _stitched(pieces: list[_Piece]) -> Transcript:
+    """One transcript for a unit: its record's, or a group's pieces joined in order.
+
+    Each piece's channels are joined first (`_joined`); a group's texts then follow one
+    another, its segments moved onto the group's timeline by each piece's `offset`, its
+    engine times added, and the language of the first piece.
+    """
+    joined = [_joined(piece.transcripts) for piece in pieces]
+    if len(joined) == 1:
+        return joined[0]
+    segments = []
+    for piece, transcript in zip(pieces, joined, strict=True):
+        offset = piece.clip.record.offset or 0.0
+        for segment in transcript.segments or []:
+            moved = {"start": segment.start + offset, "end": segment.end + offset}
+            segments.append(segment.model_copy(update=moved))
+    signals = {
+        key: sum(t.signals[key] for t in joined)
+        for key in ("engine_ms", "state_ms")
+        if all(key in t.signals for t in joined)
+    }
+    return Transcript(
+        text=" ".join(t.text for t in joined if t.text),
+        segments=segments,
+        signals=signals,
+        language=joined[0].language,
+    )
+
+
+def _clip_line(item: Scored, pieces: list[_Piece]) -> dict[str, Any]:
+    """Return one `clips.jsonl` line: the unit, the model and mode, every transcript.
+
+    A group is written under its `group_id`, with each piece's id, offset, transcripts
+    and rerun under `pieces`, so it can be rescored piece by piece without a model.
+    """
     record = item.clip.record
-    return {
+    grouped = len(pieces) > 1 or record.offset is not None
+    line: dict[str, Any] = {
         "set": item.clip.set_name,
-        "id": record.id,
+        "id": record.group_id if grouped else record.id,
         "channel": record.channel,
         "condition": record.meta.get("condition", ""),
         "language": record.language,
@@ -505,9 +609,22 @@ def _clip_line(item: Scored, transcripts: list[Transcript]) -> dict[str, Any]:
         "mode": item.mode,
         "rerun": item.rerun,
         "reference": record.reference,
-        "transcripts": [t.model_dump(mode="json") for t in transcripts],
         "duration": item.score.duration_s,
         "wall_ms": item.score.wall_ms,
+    }
+    if not grouped:
+        return line | {"transcripts": [t.model_dump(mode="json") for t in pieces[0].transcripts]}
+    return line | {
+        "pieces": [
+            {
+                "id": piece.clip.record.id,
+                "offset": piece.clip.record.offset,
+                "lid_language": piece.clip.lid_language,
+                "rerun": piece.rerun,
+                "transcripts": [t.model_dump(mode="json") for t in piece.transcripts],
+            }
+            for piece in pieces
+        ]
     }
 
 

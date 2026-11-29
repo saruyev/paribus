@@ -40,6 +40,12 @@ Errors are reported by kind, because they are different failures:
 Text is compared after NFKC, case folding and removing punctuation, so "Thank you." and
 "thank you" are the same. Rates are corpus-level: all edits over all reference words.
 
+A recording your pipeline cuts into pieces (records with an `offset`, like a set's
+`split3`) is scored as the whole transcription: each piece is transcribed on its own, as
+the pipeline sends it, then the pieces of a `group_id` are joined in `offset` order and
+scored once against the recording's reference. The group counts as one clip, and a
+sample takes it whole.
+
 ## Quick start
 
 ```bash
