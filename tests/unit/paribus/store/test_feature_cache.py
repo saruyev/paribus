@@ -1,13 +1,23 @@
-"""Tests for paribus.store.feature_cache: fingerprints and keys say when an answer is reusable."""
+"""Tests for paribus.store.feature_cache: when an answer is reused, and how it is stored."""
 
+import sqlite3
+from contextlib import closing
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from paribus.engine.types import SampleRecord
-from paribus.store.feature_cache import ALL_CHANNELS, CacheKey, Fingerprint, package_versions
+from paribus.settings.app import AppSettings
+from paribus.store.feature_cache import (
+    ALL_CHANNELS,
+    CACHE_FILE,
+    CacheKey,
+    FeatureCache,
+    Fingerprint,
+    package_versions,
+)
 
 
 class _Config(BaseModel):
@@ -89,3 +99,90 @@ def test_key_keeps_the_channel_selection(tmp_path: Path) -> None:
     left = CacheKey.for_record(SampleRecord(id="call-0", audio=path, channel=0), fingerprint)
 
     assert (whole.channel, left.channel) == (ALL_CHANNELS, 0)
+
+
+_SPANS = TypeAdapter(list[list[tuple[float, float]]])
+
+
+def _key(fingerprint: Fingerprint, audio: str = "a" * 64, channel: int = 0) -> CacheKey:
+    """A key on a made-up audio hash; the cache never reads the audio itself."""
+    return CacheKey(audio=audio, channel=channel, fingerprint=fingerprint)
+
+
+def test_get_misses_on_an_empty_cache(tmp_path: Path) -> None:
+    """Nothing stored, nothing found; the file and its folder are created."""
+    with FeatureCache(tmp_path / "nested" / "features.sqlite") as cache:
+        assert cache.get(_key(_fingerprint(_Config())), _SPANS) is None
+    assert (tmp_path / "nested" / "features.sqlite").exists()
+
+
+def test_put_then_get_returns_the_value(tmp_path: Path) -> None:
+    """A stored answer comes back with its types (tuples stay tuples)."""
+    value = [[(0.0, 1.5), (2.0, 3.25)], []]
+    key = _key(_fingerprint(_Config()))
+    with FeatureCache(tmp_path / "features.sqlite") as cache:
+        cache.put(key, value, _SPANS)
+        assert cache.get(key, _SPANS) == value
+
+
+def test_values_survive_reopening(tmp_path: Path) -> None:
+    """The cache is a file: a new process finds what an earlier one stored."""
+    key = _key(_fingerprint(_Config()))
+    with FeatureCache(tmp_path / "features.sqlite") as cache:
+        cache.put(key, [[(0.0, 1.0)]], _SPANS)
+    with FeatureCache(tmp_path / "features.sqlite") as cache:
+        assert cache.get(key, _SPANS) == [[(0.0, 1.0)]]
+
+
+def test_every_key_part_separates_entries(tmp_path: Path) -> None:
+    """Another audio, channel or fingerprint is a miss."""
+    fingerprint = _fingerprint(_Config())
+    with FeatureCache(tmp_path / "features.sqlite") as cache:
+        cache.put(_key(fingerprint), [[(0.0, 1.0)]], _SPANS)
+
+        assert cache.get(_key(fingerprint, audio="b" * 64), _SPANS) is None
+        assert cache.get(_key(fingerprint, channel=ALL_CHANNELS), _SPANS) is None
+        assert cache.get(_key(_fingerprint(_Config(threshold=0.7))), _SPANS) is None
+
+
+def test_put_replaces_an_older_value(tmp_path: Path) -> None:
+    """Storing under the same key again keeps the newest answer."""
+    key = _key(_fingerprint(_Config()))
+    with FeatureCache(tmp_path / "features.sqlite") as cache:
+        cache.put(key, [[(0.0, 1.0)]], _SPANS)
+        cache.put(key, [[(0.0, 2.0)]], _SPANS)
+        assert cache.get(key, _SPANS) == [[(0.0, 2.0)]]
+
+
+def test_fingerprints_are_readable_in_the_file(tmp_path: Path) -> None:
+    """Behind each digest the file keeps the kind, settings and versions as JSON."""
+    fingerprint = _fingerprint(_Config(threshold=0.7))
+    path = tmp_path / "features.sqlite"
+    with FeatureCache(path) as cache:
+        cache.put(_key(fingerprint), [], _SPANS)
+    with closing(sqlite3.connect(path)) as db:
+        row = db.execute("SELECT kind, settings, versions FROM fingerprints").fetchone()
+
+    assert row == ("vad", '{"threshold":0.7,"type":"fake"}', '{"feature":"1"}')
+
+
+def test_a_file_of_another_schema_version_is_emptied(tmp_path: Path) -> None:
+    """An old cache file is reset instead of being read with the wrong layout."""
+    path = tmp_path / "features.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE features (old TEXT)")
+        db.execute("PRAGMA user_version = 999")
+        db.commit()
+    key = _key(_fingerprint(_Config()))
+
+    with FeatureCache(path) as cache:
+        assert cache.get(key, _SPANS) is None
+        cache.put(key, [[(0.0, 1.0)]], _SPANS)
+        assert cache.get(key, _SPANS) == [[(0.0, 1.0)]]
+
+
+def test_open_uses_the_cache_dir_from_settings(tmp_path: Path) -> None:
+    """The file lives at <cache_dir>/features.sqlite."""
+    with FeatureCache.open(AppSettings(cache_dir=tmp_path)):
+        pass
+    assert (tmp_path / CACHE_FILE).exists()
