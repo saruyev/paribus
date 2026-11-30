@@ -22,7 +22,7 @@ Two questions are asked of every clip:
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from paribus.engine.features.lid import LangScores, pool, restrict
+from paribus.components.lid import LangScores, pool, restrict
 
 # A stretch of speech and its language, as test sets write it: (start s, end s, code).
 type Span = tuple[float, float, str]

@@ -50,11 +50,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
 from bench.lid import bucket_of, combine
+from paribus.components.lid.scoring import Judging, LidClip, Scoring
+from paribus.components.lid.scoring import score_clip as judge_language
 from paribus.engine.audio import load_audio
 from paribus.engine.features.asr import Asr, build_asr
 from paribus.engine.features.asr_eval import AsrClip, ClipScore, score_clip, summarize
-from paribus.engine.features.lid_eval import Judging, LidClip, Scoring
-from paribus.engine.features.lid_eval import score_clip as judge_language
 from paribus.engine.types import SampleRecord, Transcript
 
 # Packages whose versions decide the results, recorded in run.json.

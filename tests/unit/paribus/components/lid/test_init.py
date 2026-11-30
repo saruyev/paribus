@@ -1,10 +1,9 @@
-"""Tests for paribus.engine.features.lid: codes, windows, pooling and restricting."""
+"""Tests for paribus.components.lid: codes, windows, pooling and restricting."""
 
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.lid import (
+from paribus.components.lid import (
     Lengths,
     LidConfig,
     Probs,
@@ -15,6 +14,7 @@ from paribus.engine.features.lid import (
     restrict,
     window_lengths,
 )
+from paribus.engine.audio import AudioData, Samples
 
 _LABELS = ["en: English", "fr: French", "iw: Hebrew", "haw: Hawaiian"]
 

@@ -2,8 +2,8 @@
 
 import pytest
 
-from paribus.engine.features.lid import LangScores
-from paribus.engine.features.lid_eval import (
+from paribus.components.lid import LangScores
+from paribus.components.lid.scoring import (
     Judging,
     LidClip,
     Scoring,

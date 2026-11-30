@@ -251,7 +251,7 @@ def _ecapa(config: EcapaConfig) -> LanguageId:
         ImportError: If `speechbrain` or `torch` is not installed.
     """
     try:
-        from paribus.engine.features.ecapa_lid import load_ecapa
+        from paribus.components.lid.ecapa import load_ecapa
     except ModuleNotFoundError as error:
         if error.name not in {"speechbrain", "torch"}:
             raise

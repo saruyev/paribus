@@ -17,8 +17,7 @@ from typing import Any, Protocol
 import numpy as np
 import torch
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.lid import (
+from paribus.components.lid import (
     EcapaConfig,
     LangScores,
     Lengths,
@@ -27,6 +26,7 @@ from paribus.engine.features.lid import (
     language_code,
     language_windows,
 )
+from paribus.engine.audio import AudioData, Samples
 
 
 class EcapaModel(Protocol):

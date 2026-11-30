@@ -1,4 +1,4 @@
-"""Tests for paribus.engine.features.ecapa_lid, on a fake model: no speechbrain, no download."""
+"""Tests for paribus.components.lid.ecapa, on a fake model: no speechbrain, no download."""
 
 from typing import Any
 
@@ -9,9 +9,9 @@ pytest.importorskip("torch")
 
 import torch
 
+from paribus.components.lid import EcapaConfig
+from paribus.components.lid.ecapa import EcapaLid
 from paribus.engine.audio import AudioData
-from paribus.engine.features.ecapa_lid import EcapaLid
-from paribus.engine.features.lid import EcapaConfig
 
 _LABELS = ["en: English", "fr: French", "iw: Hebrew"]
 
