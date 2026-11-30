@@ -18,6 +18,11 @@ truth by construction, because the builder did the mixing itself.
 The design is **paired**: every condition gets *the same* phrases. When WER goes up 30%
 on `music_snr0`, the music caused it, not a different draw of phrases.
 
+A recipe can instead be a **population**: each phrase gets exactly one condition, in
+shares you set (45% clean, 10% padded with silence, 10% music...), plus copies of some
+clips. That is what real traffic looks like, and what slice search needs: it must find
+that 10% of the input is music at 5 dB, and not invent slices that were never put in.
+
 Some questions a set answers:
 
 - Does the ASR hallucinate on silence, a noise floor, or music with no speech?
@@ -39,14 +44,14 @@ overwritten silently: pass `--force` to rebuild it.
 To build every shipped recipe at once, use the make target:
 
 ```bash
-make testsets                                     # t0-components, t0-long, t0-stereo and t0-lid
+make testsets                                     # t0-*, and t3-population
 make testsets FORCE=1                             # rebuild sets that already exist
 make testsets RECIPES=my-recipe.yaml DATA=/data/paribus
 ```
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml testsets/recipes/t0-lid.yaml` | Recipes to build, in order |
+| `RECIPES` | `testsets/recipes/t0-components.yaml testsets/recipes/t0-long.yaml testsets/recipes/t0-stereo.yaml testsets/recipes/t0-lid.yaml testsets/recipes/t3-population.yaml` | Recipes to build, in order |
 | `DATA` | `~/.cache/paribus` | Sets are written to `$(DATA)/testsets/<recipe name>` |
 | `FORCE` | empty | Any value passes `--force` |
 
@@ -289,7 +294,7 @@ speech:
 
 A **condition** is a name plus a list of operations applied in order. `clean`, with no
 operations, is the baseline the others are compared with. Every condition gets the same
-phrases.
+phrases, unless the recipe is a population (see the end of this section).
 
 | Op | Settings | What it does |
 |---|---|---|
@@ -488,6 +493,44 @@ hear than in a real call, where one person switches. Read the results as an uppe
 Public corpora of one speaker switching are on other language pairs (Hindi-English,
 Mandarin-English) or under non-commercial licenses.
 
+#### A population instead of pairs
+
+Set `design: population` and give every speech condition a `share`. Each phrase then goes
+to exactly one condition; the shares must add up to 1, and conditions without speech keep
+their `count`:
+
+```yaml
+design: population
+conditions:
+  - {name: clean, share: 0.7}
+  - {name: music_snr5, share: 0.2, ops: [{mix: {background: music, snr_db: 5}}]}
+  - {name: switch_en, share: 0.1, languages: [es, de], ops: [{insert: {pool: english, at: middle}}]}
+  - {name: only_zero, speech: none, count: 10, ops: [{generate: {fill: zero, seconds: 10}}]}
+```
+
+The shares become whole numbers by largest remainder, so 10 phrases at a third each are
+4, 3 and 3. Phrases are dealt by a hash of the seed and their key: the same recipe always
+deals the same way. Conditions with `languages` are served first, so `clean` cannot take
+every Spanish phrase before `switch_en` gets its own; if a condition's languages have too
+few phrases, the build fails and says which one. Adding or removing a condition re-deals
+the phrases, unlike a paired recipe, where it changes no other clip.
+
+#### Duplicates
+
+The same input sent twice is a slice of its own (cost without new information):
+
+```yaml
+duplicates:
+  share: 0.05                      # of the whole speech clips, all conditions together
+  ops: [{codec: {name: opus, bitrate: 24000}}]   # optional: a near-duplicate, re-encoded
+```
+
+Without `ops` a copy is byte for byte its original. Copies are chosen by a seeded hash,
+only among whole clips with speech (no pieces of a `split`, no clips made from nothing).
+A copy keeps its original's `meta.condition`, so a copy of a music clip is still in the
+music slice; what its own `ops` draw is written as `duplicate_*` (`duplicate_gain_db`).
+`duplicates` works in paired recipes too.
+
 ### 4. Add your own logic
 
 When the built-in operations are not enough, you write an operation in your own file.
@@ -646,6 +689,11 @@ What the fields mean:
   `offset` (seconds into it) and `meta.split_part`. Their `speech_segments` are local:
   add `offset` to get time in the whole clip. `reference` is still the whole phrase's,
   because which words fall into which piece is not known without word timings.
+- A duplicate has the id of its original plus `+dup` and `meta.duplicate_of`, the
+  original's id. Everything else is the original's, so the copy is in the same slice.
+- `sources.json` also says the `design`, the number of records per condition
+  (`records_per_condition`; in a population, the real share of every slice) and
+  `duplicate_records`.
 
 What to do with it:
 
@@ -684,5 +732,10 @@ What to do with it:
 - `recipes/t0-stereo.yaml`: 30 two-speaker LibriSpeech calls (30 s to 2 min, with
   interruptions), one speaker per channel, under 5 conditions: `clean`, `bleed`,
   `noise_snr10`, `telephone` and `telephone_bleed`.
+- `recipes/t3-population.yaml`: a population for slice recovery. 300 LibriSpeech and
+  180 FLEURS phrases (Spanish, German, Russian), each in one of 8 slices: 45% clean, 10%
+  padded with silence, 5% with a noise floor, 10% music at 5 dB, 10% noise at 0 dB, 10%
+  telephone, 5% quiet, 5% English inserted into the other languages; plus 40 clips
+  without speech and 5% exact duplicates, about 540 records.
 
 Every revision in them is pinned to a commit sha, so they build the same sets anywhere.

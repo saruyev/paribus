@@ -1,0 +1,96 @@
+# T3 population test set: does slice search find the slices we put in, and nothing else?
+# Unlike the t0 sets (paired: every condition gets the same phrases), each phrase here
+# goes to exactly ONE condition, in the shares below, the way silence or music is a part
+# of real traffic. The truth is in every record: `meta.condition` (the slice), the drawn
+# settings (snr_db, pad lengths, gain), `language`, and `meta.duplicate_of` for copies.
+# It measures sensitivity to known corruption only (docs/architecture.md, section 1):
+# whether a slice matters on real data is decided on real data.
+# The FLEURS revision is a commit of refs/convert/parquet; every language is a folder of it.
+name: t3-population
+seed: 20261201
+sample_rate: 16000
+design: population
+
+speech:
+  - source:
+      type: hf
+      name: librispeech_en
+      dataset: gilkeyio/librispeech-alignments
+      revision: 0daa1eb43dda38ee6ce752e785555380e5628f5c
+      split: test_clean
+      id_column: id
+      text_column: transcript
+      transcripts: reference
+      speech_segments_column: words
+      meta_columns: [sex]
+      language: en
+      license: CC-BY-4.0
+    take: 300
+    duration: [2, 20]
+  - source: &fleurs
+      type: hf
+      name: fleurs_es
+      dataset: google/fleurs
+      revision: 168de341b3db6859a9bac1c50a2ef5e3b47647e0
+      data_dir: es_419
+      split: test
+      text_column: raw_transcription
+      transcripts: reference
+      meta_columns: [gender]
+      language: es
+      license: CC-BY-4.0
+    take: 60
+    duration: [3, 20]
+  - {source: {<<: *fleurs, name: fleurs_de, data_dir: de_de, language: de}, take: 60, duration: [3, 20]}
+  - {source: {<<: *fleurs, name: fleurs_ru, data_dir: ru_ru, language: ru}, take: 60, duration: [3, 20]}
+
+inserts:
+  english:
+    # Another split than the speech, so no phrase gets its own translation inserted.
+    source: {<<: *fleurs, name: fleurs_en_insert, data_dir: en_us, language: en, split: validation}
+    duration: [1.5, 7]
+
+backgrounds:
+  music:
+    source:
+      type: hf
+      name: musan_music
+      dataset: Akiki-AI/akiki-vad-silero623-v1-musan-music-cc-by-3.0
+      revision: 20f2d02ac697dc7bb56bed8e7c2012072ea3fa20
+      split: train
+      id_column: sample_id
+      license: CC-BY-3.0
+  noise:
+    source:
+      type: hf
+      name: musan_noise
+      dataset: Akiki-AI/akiki-vad-silero623-v1-musan-noise
+      revision: 4eff67313a8e62bb6d054af54593f038d267c90f
+      split: train
+      id_column: sample_id
+      meta_columns: [audio_license]
+      license: per-recording
+    license_column: audio_license
+    licenses: [CC-BY-4.0, CC-BY-3.0, public-domain]
+
+# Shares of the 480 phrases; they must add up to 1.
+conditions:
+  - {name: clean, share: 0.45}
+  - {name: pad_zero, share: 0.10, ops: [{pad: {before: [5, 20], after: [5, 20], fill: zero}}]}
+  - {name: pad_floor, share: 0.05, ops: [{pad: {before: [5, 20], after: [5, 20], fill: floor}}]}
+  - {name: music_snr5, share: 0.10, ops: [{mix: {background: music, snr_db: 5}}]}
+  - {name: noise_snr0, share: 0.10, ops: [{mix: {background: noise, snr_db: 0}}]}
+  - {name: telephone, share: 0.10, ops: [{resample: 8000}, {codec: pcm_mulaw}]}
+  - {name: quiet, share: 0.05, ops: [{gain: -20}]}
+  - name: switch_en
+    share: 0.05
+    languages: [es, de, ru]
+    ops: [{insert: {pool: english, at: middle}}]
+  # Clips without speech are counted, not a share of the phrases.
+  - {name: only_zero, speech: none, count: 10, ops: [{generate: {fill: zero, seconds: [5, 15]}}]}
+  - {name: only_floor, speech: none, count: 10, ops: [{generate: {fill: floor, seconds: [5, 15]}}]}
+  - {name: only_music, speech: none, count: 20, ops: [{generate: {fill: music, seconds: [5, 15]}}]}
+
+# The same input sent twice, byte for byte.
+duplicates:
+  share: 0.05
