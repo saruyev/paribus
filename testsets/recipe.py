@@ -630,6 +630,33 @@ class Condition(_Model):
         return self
 
 
+class Duplicates(_Model):
+    """Copies of clips already in the set, as when a pipeline gets the same input twice.
+
+    Attributes:
+        share: Fraction of the speech clips, all conditions together, sent a second time.
+        ops: Operations on the copy. None gives a byte-identical file; `gain` or `codec`
+            give a near-duplicate, re-encoded on the way. What they draw is written to
+            the copy's `meta` with a `duplicate_` prefix, apart from the original's.
+    """
+
+    share: float = Field(gt=0, le=1)
+    ops: list[Operation] = Field(default_factory=list)
+
+    @field_validator("ops", mode="before")
+    @classmethod
+    def _ops(cls, value: Any) -> Any:
+        """Accept operations in their one-key YAML form."""
+        return [_unwrap_op(item) for item in value] if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def _one_clip_in_one_clip_out(self) -> Self:
+        """A copy is one clip of the original: nothing made from nothing, no pieces."""
+        if any(op.starts_clip or op.splits for op in self.ops):
+            raise ValueError("duplicates take operations that change a clip, not make or split")
+        return self
+
+
 class Recipe(_Model):
     """A whole test set: inputs, backgrounds and conditions, reproducible from `seed`.
 
@@ -649,6 +676,8 @@ class Recipe(_Model):
         backgrounds: Background pools by name, referred to by `mix`, `pad` and `generate`.
         inserts: Pools of phrases in other languages by name, referred to by `insert`.
         conditions: The corruptions; names must be unique.
+        duplicates: Copies of some speech clips, each with `meta.duplicate_of`; none
+            when not set.
         plugins: Python modules with your own operations, imported by `load_recipe`
             before the conditions are read. Kept here so `sources.json` says which
             code a set was built with.
@@ -664,6 +693,7 @@ class Recipe(_Model):
     backgrounds: dict[str, Background] = Field(default_factory=dict)
     inserts: dict[str, InsertPool] = Field(default_factory=dict)
     conditions: list[Condition] = Field(min_length=1)
+    duplicates: Duplicates | None = None
 
     @field_validator("backgrounds")
     @classmethod
@@ -676,23 +706,25 @@ class Recipe(_Model):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        """Check that condition names are unique and every pool an operation uses exists."""
+        """Check that condition names are unique and every pool an operation uses exists.
+
+        That includes the operations of `duplicates`.
+        """
         names = [condition.name for condition in self.conditions]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
             raise ValueError(f"condition names repeat: {', '.join(duplicates)}")
-        for condition in self.conditions:
-            for op in condition.ops:
+        users = [(f"condition {c.name!r}", c.ops) for c in self.conditions]
+        if self.duplicates is not None:
+            users.append(("duplicates", self.duplicates.ops))
+        for user, operations in users:
+            for op in operations:
                 for background in op.backgrounds():
                     if background not in self.backgrounds:
-                        raise ValueError(
-                            f"condition {condition.name!r} uses unknown background {background!r}"
-                        )
+                        raise ValueError(f"{user} uses unknown background {background!r}")
                 for pool in op.inserts():
                     if pool not in self.inserts:
-                        raise ValueError(
-                            f"condition {condition.name!r} uses unknown insert pool {pool!r}"
-                        )
+                        raise ValueError(f"{user} uses unknown insert pool {pool!r}")
         return self
 
     @model_validator(mode="after")

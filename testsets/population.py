@@ -53,7 +53,7 @@ def allocate[P: Dealt](
     """
     speech = [condition for condition in conditions if condition.speech == "all"]
     counts = share_counts(len(phrases), [condition.share or 0.0 for condition in speech])
-    free = sorted(phrases, key=lambda phrase: _rank(seed, phrase.key))
+    free = sorted(phrases, key=lambda phrase: rank("population", seed, phrase.key))
     taken: dict[str, set[str]] = {}
     for condition, count in sorted(
         zip(speech, counts, strict=True), key=lambda pair: pair[0].languages is None
@@ -84,6 +84,10 @@ def share_counts(total: int, shares: Sequence[float]) -> list[int]:
     return counts
 
 
-def _rank(seed: int, key: str) -> str:
-    """A phrase's place in the deal: a hash of the seed and its key, stable across runs."""
-    return hashlib.sha256(f"population:{seed}:{key}".encode()).hexdigest()
+def rank(purpose: str, seed: int, key: str) -> str:
+    """A stable place in a seeded draw: a hash of what the draw is for, the seed and a key.
+
+    `purpose` keeps two draws apart: the phrases dealt first to a condition are not also
+    the first to be duplicated.
+    """
+    return hashlib.sha256(f"{purpose}:{seed}:{key}".encode()).hexdigest()

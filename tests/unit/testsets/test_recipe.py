@@ -298,3 +298,19 @@ def test_a_condition_without_speech_takes_count_not_share(tmp_path: Path) -> Non
 
     with pytest.raises(ValidationError, match="share divides phrases"):
         load_recipe(_recipe(tmp_path, design="population", conditions=[silence]))
+
+
+def test_duplicates_cannot_split_or_make_clips(tmp_path: Path) -> None:
+    """A copy is one clip of its original: `generate` or `split` in duplicates fails."""
+    duplicates = {"share": 0.1, "ops": [{"split": {"seconds": 1}}]}
+
+    with pytest.raises(ValidationError, match="not make or split"):
+        load_recipe(_recipe(tmp_path, duplicates=duplicates))
+
+
+def test_duplicates_backgrounds_must_exist(tmp_path: Path) -> None:
+    """A duplicate mixed with an unknown background fails at load, like a condition."""
+    duplicates = {"share": 0.1, "ops": [{"mix": {"background": "babble", "snr_db": 10}}]}
+
+    with pytest.raises(ValidationError, match="duplicates uses unknown background 'babble'"):
+        load_recipe(_recipe(tmp_path, duplicates=duplicates))

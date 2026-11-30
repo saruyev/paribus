@@ -12,7 +12,7 @@ import pytest
 from paribus.engine.data import ManifestConfig, ManifestSource
 from testsets import Clip, OpContext, Operation, Range, register_op
 from testsets.build import PhrasePool, _Context, build
-from testsets.recipe import Concat, Insert, PoolPhrase, Recipe
+from testsets.recipe import Concat, Duplicates, Insert, PoolPhrase, Recipe
 
 _RATE = 16000
 
@@ -239,6 +239,52 @@ def test_population_gives_each_phrase_to_one_condition(inputs: Path, tmp_path: P
     written = json.loads((manifest.parent / "sources.json").read_text())
     assert written["design"] == "population"
     assert written["records_per_condition"] == {"clean": 2, "music": 1, "only_music": 2}
+
+
+def _with_duplicates(recipe: Recipe, share: float, ops: list[Any]) -> Recipe:
+    """The same recipe with `duplicates` set to `share` and `ops`."""
+    duplicates = Duplicates.model_validate({"share": share, "ops": ops})
+    return recipe.model_copy(update={"duplicates": duplicates})
+
+
+def test_duplicates_copy_a_share_of_speech_clips_byte_for_byte(
+    inputs: Path, tmp_path: Path
+) -> None:
+    """Two of the six speech clips come again, same bytes, pointing at their original."""
+    recipe = _with_duplicates(_recipe(inputs, {"name": "clean"}, _MUSIC, _ONLY_MUSIC), 1 / 3, [])
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = {row["id"]: row for row in _rows(manifest)}
+    copies = [row for row in rows.values() if "duplicate_of" in row["meta"]]
+    assert len(copies) == 2
+    for copy in copies:
+        original = rows[copy["meta"]["duplicate_of"]]
+        assert copy["id"] == f"{original['id']}+dup"
+        assert copy["meta"]["condition"] == original["meta"]["condition"]
+        assert copy["reference"] == original["reference"]
+        root = manifest.parent
+        assert (root / copy["audio"]).read_bytes() == (root / original["audio"]).read_bytes()
+    assert not any(row["meta"]["condition"] == "only_music" for row in copies)
+    written = json.loads((manifest.parent / "sources.json").read_text())
+    assert written["duplicate_records"] == 2
+
+
+def test_near_duplicates_record_their_own_draws(inputs: Path, tmp_path: Path) -> None:
+    """A copy through `gain` differs from its original and notes `duplicate_gain_db`."""
+    recipe = _with_duplicates(_recipe(inputs, {"name": "clean"}), 1.0, [{"gain": [-6, -3]}])
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = {row["id"]: row for row in _rows(manifest)}
+    copies = [row for row in rows.values() if "duplicate_of" in row["meta"]]
+    assert len(copies) == 3
+    for copy in copies:
+        original = rows[copy["meta"]["duplicate_of"]]
+        assert -6 <= copy["meta"]["duplicate_gain_db"] <= -3
+        assert "gain_db" not in copy["meta"]
+        root = manifest.parent
+        assert (root / copy["audio"]).read_bytes() != (root / original["audio"]).read_bytes()
 
 
 @pytest.fixture
