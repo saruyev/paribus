@@ -1,5 +1,7 @@
-"""Tests for the transformers-asr type, on fake pipelines, processors and models: no
-weights are downloaded, transformers' loaders are replaced."""
+"""Tests for the transformers-asr type, on fake pipelines, processors and models.
+
+No weights are downloaded: transformers' loaders are replaced.
+"""
 
 import sys
 from types import SimpleNamespace
@@ -253,8 +255,10 @@ def _prompted(
 def test_a_prompted_model_is_asked_and_only_its_answer_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The family gets the language and its prompt arguments; the prompt tokens are cut
-    off before reading, and `options` reach `generate`."""
+    """The family gets the language and its prompt arguments.
+
+    The prompt tokens are cut off before reading, and `options` reach `generate`.
+    """
     asr, model, asks, reads = _prompted(
         monkeypatch, Heard(" hola "), prompt={"punctuation": False}, options={"num_beams": 2}
     )
@@ -297,8 +301,11 @@ def test_a_language_the_model_names_wins_over_none(monkeypatch: pytest.MonkeyPat
 def test_prompted_settings_show_the_generation_config_and_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Settings carry the model's defaults, what transformers does where they are unset,
-    the token limit, the family's arguments, and `options` last."""
+    """Settings carry the model's defaults and what this run added.
+
+    That is what transformers does where the defaults are unset, the token limit, the
+    family's arguments, and `options` last.
+    """
     asr, _, _, _ = _prompted(monkeypatch, Heard("x"), prompt={"punctuation": True})
     assert asr.settings() == {
         "max_new_tokens": f"auto: {TOKENS_PER_SECOND} per second + {TOKEN_MARGIN}",

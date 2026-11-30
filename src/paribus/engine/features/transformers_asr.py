@@ -222,12 +222,15 @@ class TransformersAsr:
         return transcribe_channels(audio, self.sample_rate, self._one, language)
 
     def runtime(self) -> dict[str, str]:
-        """transformers and torch versions, device, precision and the weights' commit."""
+        """Versions of `transformers` and torch, device, precision and the weights' commit."""
         return dict(self._open().runtime)
 
     def settings(self) -> dict[str, Any]:
-        """What reading and decoding used: the model's generation config, the way the
-        audio was read, the family's request arguments, and `options`."""
+        """What reading and decoding used.
+
+        That is the model's generation config, the way the audio was read, the family's
+        request arguments, and `options`.
+        """
         return dict(self._open().settings)
 
     def close(self) -> None:
@@ -312,8 +315,11 @@ def _runtime(config: TransformersAsrConfig, model: Any, path: str) -> dict[str, 
 
 
 def snapshot_commit(model: str, revision: str | None) -> str:
-    """The commit of the weights loaded: the snapshot folder `model` resolved to in the
-    Hugging Face cache, or `unknown` for a local folder or a cache that does not say."""
+    """The commit of the weights loaded, or `unknown`.
+
+    The commit is the snapshot folder `model` resolved to in the Hugging Face cache;
+    `unknown` is for a local folder or a cache that does not say.
+    """
     from huggingface_hub import try_to_load_from_cache
 
     try:
@@ -327,9 +333,12 @@ def snapshot_commit(model: str, revision: str | None) -> str:
 
 
 def generation_defaults(model: Any) -> dict[str, Any]:
-    """What `generate` applies unless told otherwise: the model's generation config, flat,
-    its unset values replaced by what transformers then does, None ones left out (they
-    only matter when sampling). Empty for a model that does not generate (CTC)."""
+    """What `generate` applies unless told otherwise.
+
+    That is the model's generation config, flat, its unset values replaced by what
+    transformers then does, None ones left out (they only matter when sampling). Empty for
+    a model that does not generate (CTC).
+    """
     config = getattr(model, "generation_config", None)
     if config is None:
         return {}

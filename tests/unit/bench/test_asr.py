@@ -20,8 +20,11 @@ from paribus.engine.types import TextSegment, Transcript
 
 
 class _ParrotConfig(AsrConfig):
-    """Settings of a fake ASR; `forces` says whether it can be told the language, and
-    `breaks` makes it raise whenever it is left to decide."""
+    """Settings of a fake ASR.
+
+    `forces` says whether it can be told the language, and `breaks` makes it raise whenever
+    it is left to decide.
+    """
 
     languages: list[str] = Field(default_factory=lambda: ["en", "es"])
     forces: bool = True

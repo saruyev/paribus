@@ -144,7 +144,7 @@ def test_bad_requests_are_answered_and_the_sidecar_lives_on(sidecar: _Sidecar) -
 
 
 def test_the_sidecar_asr_type_transcribes_through_it(sidecar_binary: Path, tmp_path: Path) -> None:
-    """paribus' `sidecar` type end to end on the C++ sidecar: hello, run, close."""
+    """The `sidecar` type of paribus end to end on the C++ sidecar: hello, run, close."""
     raw = {
         "type": "sidecar",
         "command": [str(sidecar_binary), "--model", "model.bin"],

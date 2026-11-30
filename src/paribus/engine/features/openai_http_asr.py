@@ -228,8 +228,10 @@ def load_openai_http(config: OpenAiHttpConfig) -> OpenAiHttpAsr:
 
 
 def server_version(client: Any, base_url: str) -> str:
-    """The version a server reports at `/version` beside its API root (vLLM does), or
-    `unknown`: the API itself has no such call, so a server may well not answer."""
+    """The version a server reports at `/version` beside its API root, or `unknown`.
+
+    vLLM answers there; the API itself has no such call, so a server may well not answer.
+    """
     import httpx
 
     root = base_url.rstrip("/").removesuffix("/v1")

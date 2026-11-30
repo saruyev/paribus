@@ -30,8 +30,11 @@ def _canary_read(processor: Any, ids: Any) -> Heard:
 
 
 def _qwen3_ask(processor: Any, ask: Ask) -> Any:
-    """Qwen3-ASR's request: told a language, the processor writes it into the answer's
-    start ("language Spanish<asr_text>"), so the model only writes the text."""
+    """Qwen3-ASR's request.
+
+    Told a language, the processor writes it into the answer's start
+    ("language Spanish<asr_text>"), so the model only writes the text.
+    """
     return processor.apply_transcription_request(
         audio=ask.samples, language=ask.language, **ask.prompt
     )
@@ -49,8 +52,10 @@ def _qwen3_read(processor: Any, ids: Any) -> Heard:
 
 
 def qwen3_code(name: str | None) -> str | None:
-    """The ISO 639-1 code of a language Qwen3-ASR names ("English"); None for one it
-    names that has none (Cantonese, `yue`) or an empty answer."""
+    """The ISO 639-1 code of a language Qwen3-ASR names ("English").
+
+    None for one it names that has none (Cantonese, `yue`) or an empty answer.
+    """
     from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
 
     if not name:

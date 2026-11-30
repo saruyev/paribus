@@ -92,13 +92,17 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PLR0913"]  # PLR0913: at most 5 arguments
+# D: pydocstyle, docstrings on public modules, classes and functions. PLR0913: at most 5 arguments.
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "D", "PLR0913"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
 
 [tool.ruff.lint.isort]
 known-first-party = ["paribus_sidecar", "nemo_sidecar"]  # in sidecars/
 
 [tool.ruff.lint.per-file-ignores]
-"src/paribus/engine/features/vendor/**" = ["PLR0913"]  # the author's signatures, kept as they are
+"src/paribus/engine/features/vendor/**" = ["D", "PLR0913"]  # the author's code, kept as is
 
 [tool.mypy]
 python_version = "3.13"

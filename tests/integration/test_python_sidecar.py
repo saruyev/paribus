@@ -79,7 +79,7 @@ def test_an_sdk_sidecar_passes_the_check(engine: list[str]) -> None:
 
 
 def test_an_engine_that_fails_to_load_exits_with_one(engine: list[str], tmp_path: Path) -> None:
-    """hello finds the process gone with code 1, and its traceback in the log."""
+    """`hello` finds the process gone with code 1, and its traceback in the log."""
     sidecar = SidecarProcess([*engine, "--fail"], tmp_path / "log")
     with pytest.raises(RuntimeError, match="exited with code 1"):
         sidecar.request({"op": "hello", "protocol": 1}, None, 30)
