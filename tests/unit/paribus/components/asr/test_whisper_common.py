@@ -1,6 +1,6 @@
 """Tests for what the Whisper runtimes share: language codes."""
 
-from paribus.engine.features.whisper_common import iso_code, whisper_code
+from paribus.components.asr.whisper_common import iso_code, whisper_code
 
 
 def test_codes_map_both_ways_and_codes_without_iso_form_are_none() -> None:

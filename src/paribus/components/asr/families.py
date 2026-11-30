@@ -9,7 +9,7 @@ reading does. A family of your own is added the same way, from your plugin: buil
 
 from typing import Any
 
-from paribus.engine.features.transformers_asr import Ask, Family, Heard, register_family
+from paribus.components.asr.transformers_asr import Ask, Family, Heard, register_family
 
 
 def _canary_ask(processor: Any, ask: Ask) -> Any:

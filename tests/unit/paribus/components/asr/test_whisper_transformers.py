@@ -6,9 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.whisper_transformers_asr import (
+from paribus.components.asr import build_asr
+from paribus.components.asr.whisper_transformers import (
     Decoded,
     Loaded,
     WhisperTransformersAsr,
@@ -17,6 +16,7 @@ from paribus.engine.features.whisper_transformers_asr import (
     decoded_pieces,
     detect_language,
 )
+from paribus.engine.audio import AudioData, Samples
 
 
 def _asr(**fields: object) -> tuple[WhisperTransformersAsr, list[tuple[int, str | None]]]:

@@ -12,9 +12,9 @@ import numpy as np
 import pytest
 
 from bench.sidecar_check import main as check_main
+from paribus.components.asr import build_asr
+from paribus.components.asr.sidecar import SidecarProcess
 from paribus.engine.audio import AudioData
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.sidecar_asr import SidecarProcess
 
 _SDK = Path(__file__).parents[2] / "sidecars" / "sdk" / "src"
 

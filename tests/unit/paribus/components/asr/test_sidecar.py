@@ -8,14 +8,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.sidecar_asr import (
+from paribus.components.asr import build_asr
+from paribus.components.asr.sidecar import (
     SidecarAsr,
     SidecarProcess,
     encode_frame,
     read_frame,
 )
+from paribus.engine.audio import AudioData
 
 # A sidecar in a few lines: answers `run` with the sample count it read, `hang` never,
 # `die` by exiting, and `shutdown` with ok.

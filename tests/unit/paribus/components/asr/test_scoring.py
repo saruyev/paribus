@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from paribus.engine.features.asr_eval import (
+from paribus.components.asr.scoring import (
     AsrClip,
     Errors,
     align,

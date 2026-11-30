@@ -18,14 +18,14 @@ from typing import Any, Literal, Protocol
 
 from pydantic import Field
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import (
+from paribus.components.asr import (
     AsrConfig,
     check_language,
     register_asr,
     transcribe_channels,
 )
-from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.components.asr.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript, Word
 
 # `transcribe` arguments set per call or not about decoding, left out of `settings()`.

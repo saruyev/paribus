@@ -7,15 +7,15 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features import asr as asr_module
-from paribus.engine.features.asr import (
+from paribus.components import asr as asr_module
+from paribus.components.asr import (
     AsrConfig,
     build_asr,
     check_language,
     register_asr,
     transcribe_channels,
 )
+from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import Transcript
 
 

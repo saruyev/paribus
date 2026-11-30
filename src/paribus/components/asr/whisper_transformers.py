@@ -29,14 +29,14 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import (
+from paribus.components.asr import (
     AsrConfig,
     check_language,
     register_asr,
     transcribe_channels,
 )
-from paribus.engine.features.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.components.asr.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript
 
 # One piece of decoded text: (start s, end s or None when Whisper gave none, text).

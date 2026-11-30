@@ -12,7 +12,7 @@ this type reads each the way transformers itself does:
   how to read the answer back, differs per family, so each family is a `Family` in a
   small registry keyed by transformers' `model_type`. A model whose type has a family is
   prompted and can be told the language; the built-in families (Canary, Qwen3-ASR) live
-  in `transformers_families`, and a new one is added with `register_family`, the way a
+  in `families`, and a new one is added with `register_family`, the way a
   user's plugin does.
 
 Whisper is refused here: `whisper-transformers` reads it, language detection and
@@ -32,13 +32,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import (
+from paribus.components.asr import (
     AsrConfig,
     check_language,
     register_asr,
     transcribe_channels,
 )
+from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript
 
 # `max_new_tokens: auto`: room for fast speech, ~3x what Chinese or Japanese (~4 tokens
@@ -452,4 +452,4 @@ def _end(value: Any) -> float | None:
 register_asr("transformers-asr", TransformersAsrConfig, load_transformers_asr)
 
 # The built-in families register themselves on import, the way a user's plugin does.
-from paribus.engine.features import transformers_families  # noqa: E402, F401
+from paribus.components.asr import families  # noqa: E402, F401

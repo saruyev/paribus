@@ -169,10 +169,10 @@ def build_asr(raw: Mapping[str, Any]) -> Asr:
 
 # The built-in types register themselves on import, the way a user's plugin does; none of
 # them imports its framework until a model is built.
-from paribus.engine.features import (  # noqa: E402, F401
+from paribus.components.asr import (  # noqa: E402, F401
     faster_whisper_asr,
-    openai_http_asr,
-    sidecar_asr,
+    openai_http,
+    sidecar,
     transformers_asr,
-    whisper_transformers_asr,
+    whisper_transformers,
 )

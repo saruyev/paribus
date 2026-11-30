@@ -9,13 +9,13 @@ from typing import Any
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.faster_whisper_asr import (
+from paribus.components.asr import build_asr
+from paribus.components.asr.faster_whisper_asr import (
     FasterWhisperAsr,
     FasterWhisperConfig,
     Loaded,
 )
+from paribus.engine.audio import AudioData, Samples
 
 
 @dataclass

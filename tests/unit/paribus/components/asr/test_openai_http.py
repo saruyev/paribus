@@ -13,14 +13,14 @@ from typing import Any
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.openai_http_asr import (
+from paribus.components.asr import build_asr
+from paribus.components.asr.openai_http import (
     OpenAiHttpAsr,
     form_fields,
     read_answer,
     wav_bytes,
 )
+from paribus.engine.audio import AudioData
 
 
 class _Server:

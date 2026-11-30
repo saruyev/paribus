@@ -4,8 +4,8 @@ from typing import Any
 
 import numpy as np
 
-from paribus.engine.features.transformers_asr import FAMILIES, Ask
-from paribus.engine.features.transformers_families import qwen3_code
+from paribus.components.asr.families import qwen3_code
+from paribus.components.asr.transformers_asr import FAMILIES, Ask
 
 
 class _Processor:

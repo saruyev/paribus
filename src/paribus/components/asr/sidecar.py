@@ -26,13 +26,13 @@ from typing import IO, Any, Literal
 
 from pydantic import Field, field_validator
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.asr import (
+from paribus.components.asr import (
     AsrConfig,
     check_language,
     register_asr,
     transcribe_channels,
 )
+from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript, normalize_language
 
 PROTOCOL = 1

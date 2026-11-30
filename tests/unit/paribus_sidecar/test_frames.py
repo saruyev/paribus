@@ -5,8 +5,8 @@ import io
 import numpy as np
 import pytest
 
-from paribus.engine.features.sidecar_asr import encode_frame
-from paribus.engine.features.sidecar_asr import read_frame as read_answer
+from paribus.components.asr.sidecar import encode_frame
+from paribus.components.asr.sidecar import read_frame as read_answer
 from paribus_sidecar.frames import read_frame, read_samples, write_frame
 
 

@@ -14,10 +14,8 @@ import torch
 import transformers
 from transformers import BatchFeature
 
-from paribus.engine.audio import AudioData
-from paribus.engine.features import transformers_asr
-from paribus.engine.features.asr import build_asr
-from paribus.engine.features.transformers_asr import (
+from paribus.components.asr import build_asr, transformers_asr
+from paribus.components.asr.transformers_asr import (
     FAMILIES,
     TOKEN_MARGIN,
     TOKENS_PER_SECOND,
@@ -30,6 +28,7 @@ from paribus.engine.features.transformers_asr import (
     register_family,
     snapshot_commit,
 )
+from paribus.engine.audio import AudioData
 
 
 def _audio(frames: int = 32000, rate: int = 16000, channels: int = 1) -> AudioData:

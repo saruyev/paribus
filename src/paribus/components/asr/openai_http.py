@@ -24,9 +24,9 @@ from urllib.parse import urlsplit
 import numpy as np
 from pydantic import Field
 
+from paribus.components.asr import AsrConfig, check_language, register_asr
+from paribus.components.asr.whisper_common import code_for_name
 from paribus.engine.audio import AudioData, Samples, per_channel
-from paribus.engine.features.asr import AsrConfig, check_language, register_asr
-from paribus.engine.features.whisper_common import code_for_name
 from paribus.engine.types import TextSegment, Transcript
 
 # The segment fields kept as signals, under the server's own names.
