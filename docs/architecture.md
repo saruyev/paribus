@@ -112,7 +112,7 @@ Every signal has a measured reliability: once some gold labels exist, paribus re
  └───────────┬─────────────────────────────────────────────────┬───────────────────────────┘
              │ ASR adapters / fix components                   │
              ▼                                                 ▼
-  local models │ API models │ user pipeline           Store (SQLite + feature cache + raw results)
+  in-process │ HTTP server │ sidecar │ user pipeline   Store (SQLite + feature cache + raw results)
                                                                │
  LLM layer (provider-neutral, profiles, record/replay) ◄── Session    ▼
                                                         Report (markdown + plots)
@@ -124,19 +124,38 @@ Rules that hold the design together:
 - **Actions are tool calls with validated arguments.** No shell, no arbitrary code on the user's data in Stage 1.
 - **No vendor SDK in the core**, for the agent's LLM and for ASR models alike: both are adapters.
 
+### 5.1 Audio contract
+
+- **Audio passes through untouched.** Every component (VAD, tagger, LID, ASR, a fix) gets the audio as the pipeline has it: its own sample rate, all its channels. Nothing upstream resamples it or mixes it to mono, and a component hands the audio on as it got it.
+- **A component resamples its own copy.** A model that needs 16 kHz (Silero, ECAPA) or 32 kHz (EfficientAT) resamples a private copy. Resampling the same audio twice is an accepted cost; changing what the next component sees is not.
+- **Channels are never mixed.** Averaging the two sides of a call mixes two speakers. Every component answers per channel (VAD spans, tag scores, language scores, transcripts), and features keep the channel.
+- **Decoding is done once**, in memory; files are never rewritten.
+
+### 5.2 Extension points
+
+Every component kind has a registry: `register_vad`, `register_tagger`, `register_lid`, `register_asr` (and `register_family` for prompted transformers models), `register_source` for data, `register_op` for test-set operations. A user adds their own model, source or operation from a module of their own, named in the config (`plugins:`); nobody edits a paribus module to customize it. Built-in components are registered the same way.
+
 ---
 
 ## 6. Feature packs
 
 A feature pack declares features, how to compute them, their type and a human-readable description the agent can read. Packs are registered by name; a new pack is a class plus a registration.
 
-**`audio` (Stage 1)**: duration, sample rate, channels, codec; loudness, peak, clipping ratio; estimated SNR; speech ratio, number of speech segments and longest non-speech gap (from a public VAD); music and noise probability (from a public audio-tagging model); spoken-language probability (from a public language-ID model); near-duplicate fingerprint.
+**`audio` (Stage 1)**: duration, sample rate, channels, codec; loudness, peak, clipping ratio; estimated SNR; speech ratio, number of speech segments and longest non-speech gap (from a public VAD); music and noise probability (from a public audio-tagging model); spoken-language probability (from a public language-ID model); near-duplicate fingerprint. All per channel.
 
 **`asr_output` (Stage 1)**: empty output; words, words per second of detected speech; repetition ratio; compression ratio; non-speech-text ratio (text during VAD silence, using timestamps when available); language of the text vs detected spoken language.
 
 **`asr_model` (Stage 1, per adapter)**: confidence-type values the model exposes (e.g. `no_speech_prob`, `avg_logprob`, word confidence).
 
-Feature extractors use public models and libraries only; the concrete choices are pinned in `config/features/*.yaml` with their licenses, and checked to run on a laptop (developed on an M1 Pro, 32 GB). Features are cached by content hash, so re-running an investigation does not recompute them.
+Feature extractors use public models and libraries only. Each was chosen on its own benchmark in T0 (the guides in [bench](../bench/README.md) say how, and how to rerun them on your audio):
+
+| Component | Choice | Why, and the limits found |
+|---|---|---|
+| VAD | **Silero v6**, threshold 0.5 by default, 0.7 when the VAD trims audio before ASR; WebRTC as the baseline | Silero holds up under music, noise and telephone audio; WebRTC calls most music and noise speech. Any VAD fires on the other speaker leaking into a channel (bleed): that is a fix to make, not a VAD to choose ([vad](../bench/README.md)) |
+| Audio tagger | **EfficientAT mn10** for music; AST as the fallback | Finds added music even at SNR 20 and is much faster than AST. Both are weak on noise, so noise comes from the SNR estimate, not the tagger, until a follow-up shows otherwise ([tagger](../bench/tagger.md)) |
+| Language ID | **SpeechBrain ECAPA VoxLingua107**, 5 s windows, `log_mean` pooling, restricted to the languages the pipeline expects; 3 s windows to find a switch inside a clip | The closed list is worth the most (open mode errs into tail languages). Under 3 s of speech the answer is not trusted ([lid](../bench/lid.md)) |
+
+The pins (model revisions, licenses, settings) live in the shipped grids in `bench/grids/` today; `config/features/*.yaml` takes them over when the feature packs are built. Features are cached by content hash, so re-running an investigation does not recompute them.
 
 ---
 
