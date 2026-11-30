@@ -13,9 +13,9 @@ import pytest
 from pydantic import ValidationError
 
 from bench import tagger as bench
+from paribus.components import tagger as tagger_module
+from paribus.components.tagger import TaggerConfig, Tags, WindowScores, register_tagger
 from paribus.engine.audio import AudioData
-from paribus.engine.features import tagger as tagger_module
-from paribus.engine.features.tagger import TaggerConfig, Tags, WindowScores, register_tagger
 
 _GRID = "truth: {music: [musan_music], noise: [musan_noise]}\ntaggers: [{type: loud}]\n"
 

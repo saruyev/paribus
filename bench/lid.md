@@ -135,7 +135,7 @@ code, in lower case (`haw`).
 ### 4. Add your own model
 
 Your own model goes in your own file, next to the grid. You import only from
-`paribus.engine.features.lid`. A model needs:
+`paribus.components.lid`. A model needs:
 
 - `languages`: its codes, in output order;
 - `scores(audio)`: pooled scores;
@@ -159,7 +159,7 @@ import numpy as np
 from pydantic import Field
 
 from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.lid import (
+from paribus.components.lid import (
     LangScores,
     Lengths,
     LidConfig,

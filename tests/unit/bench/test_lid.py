@@ -13,9 +13,9 @@ import pytest
 from pydantic import ValidationError
 
 from bench import lid as bench
+from paribus.components import lid as lid_module
+from paribus.components.lid import LangScores, LidConfig, register_lid
 from paribus.engine.audio import AudioData
-from paribus.engine.features import lid as lid_module
-from paribus.engine.features.lid import LangScores, LidConfig, register_lid
 
 _GRID = "allowed: [fr, en]\npools: [mean]\nlids: [{type: level, window_s: 1}]\n"
 # What the fake model says of a loud second and of a quiet one.

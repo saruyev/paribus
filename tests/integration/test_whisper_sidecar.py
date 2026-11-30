@@ -17,8 +17,8 @@ import numpy as np
 import pytest
 
 from bench.sidecar_check import main as check_main
+from paribus.components.asr import build_asr
 from paribus.engine.audio import AudioData
-from paribus.engine.features.asr import build_asr
 
 pytestmark = pytest.mark.integration
 

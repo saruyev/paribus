@@ -12,10 +12,10 @@ import pytest
 from pydantic import ValidationError
 
 from bench import vad as bench
+from paribus.components import vad as vad_module
+from paribus.components.vad import Span, VadConfig, register_vad
+from paribus.components.vad.scoring import Scoring
 from paribus.engine.audio import AudioData
-from paribus.engine.features import vad as vad_module
-from paribus.engine.features.vad import Span, VadConfig, register_vad
-from paribus.engine.features.vad_eval import Scoring
 
 
 class _HalfConfig(VadConfig):

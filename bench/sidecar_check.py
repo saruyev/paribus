@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from paribus.engine.features.sidecar_asr import PROTOCOL, SidecarProcess
+from paribus.components.asr.sidecar import PROTOCOL, SidecarProcess
 
 
 class _Answer(BaseModel):

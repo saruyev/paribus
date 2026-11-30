@@ -240,7 +240,7 @@ long audio for a prompted model, so how it copes past its training length is mea
 A prompted family transformers knows but paribus does not is added from your plugin:
 
 ```python
-from paribus.engine.features.transformers_asr import Family, Heard, register_family
+from paribus.components.asr.transformers_asr import Family, Heard, register_family
 
 register_family(
     "my_asr",  # the model's `model_type`
@@ -360,7 +360,7 @@ edited:
 # my_asr.py, next to your grid
 from typing import Any, Literal
 from paribus.engine.audio import AudioData
-from paribus.engine.features.asr import AsrConfig, check_language, register_asr, transcribe_channels
+from paribus.components.asr import AsrConfig, check_language, register_asr, transcribe_channels
 from paribus.engine.types import Transcript
 
 

@@ -6,8 +6,8 @@ from typing import Any
 
 import numpy as np
 
-from paribus.engine.features.sidecar_asr import encode_frame
-from paribus.engine.features.sidecar_asr import read_frame as read_answer
+from paribus.components.asr.sidecar import encode_frame
+from paribus.components.asr.sidecar import read_frame as read_answer
 from paribus_sidecar import RequestError, Stopwatch, serve
 
 

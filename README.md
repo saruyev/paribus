@@ -106,7 +106,7 @@ recomputes; a renamed or copied file does not.
 from pydantic import TypeAdapter
 
 from paribus.engine.audio import load_audio
-from paribus.engine.features.vad import SileroConfig, build_vad
+from paribus.components.vad import SileroConfig, build_vad
 from paribus.engine.types import SampleRecord
 from paribus.settings.app import load_settings
 from paribus.store.feature_cache import (

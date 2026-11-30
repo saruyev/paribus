@@ -3,7 +3,7 @@
 Usage: `python -m bench.lid --manifest M [--manifest M ...] --grid GRID --out DIR`
 
 The truth is each record's `language`, and for clips with a phrase of another language
-inserted, its `language_spans` (see `paribus.engine.features.lid_eval`). A set whose
+inserted, its `language_spans` (see `paribus.components.lid.scoring`). A set whose
 records carry no language is refused: there is nothing to judge against.
 
 Every clip is decoded once, at its own rate and with all its channels, and every model
@@ -35,9 +35,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
-from paribus.engine.audio import load_audio
-from paribus.engine.features.lid import LangScores, LanguageId, LidConfig, build_lid
-from paribus.engine.features.lid_eval import (
+from paribus.components.lid import LangScores, LanguageId, LidConfig, build_lid
+from paribus.components.lid.scoring import (
     ClipResult,
     Judging,
     LidClip,
@@ -45,6 +44,7 @@ from paribus.engine.features.lid_eval import (
     score_clip,
     summarize,
 )
+from paribus.engine.audio import load_audio
 from paribus.engine.types import SampleRecord
 
 # Packages whose versions decide the results, recorded in run.json.
@@ -62,7 +62,7 @@ _ROW = ("set", "lid", "pool", "mode", "condition", "language", "duration")
 
 
 class ScoringConfig(BaseModel):
-    """The `scoring` block of a grid; see `lid_eval.Scoring`."""
+    """The `scoring` block of a grid; see `lid.scoring.Scoring`."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

@@ -2,7 +2,7 @@
 
 Usage: `python -m bench.tagger --manifest M [--manifest M ...] --grid GRID --out DIR`
 
-Only known corruption is judged (see `paribus.engine.features.tagger_eval`): a clip
+Only known corruption is judged (see `paribus.components.tagger.scoring`): a clip
 with music or noise mixed in is compared with the same phrase in the `baseline`
 condition, and a clip that is only background is held to a threshold. Clips nobody
 corrupted are never scored on their own, since a "noise" score there may be real noise
@@ -33,9 +33,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
-from paribus.engine.audio import load_audio
-from paribus.engine.features.tagger import Tagger, Tags, WindowScores, build_tagger, pool
-from paribus.engine.features.tagger_eval import (
+from paribus.components.tagger import Tagger, Tags, WindowScores, build_tagger, pool
+from paribus.components.tagger.scoring import (
     ClipResult,
     Scoring,
     TaggedClip,
@@ -43,6 +42,7 @@ from paribus.engine.features.tagger_eval import (
     score_clips,
     summarize,
 )
+from paribus.engine.audio import load_audio
 from paribus.engine.types import SampleRecord
 
 # Packages whose versions decide the results, recorded in run.json.
@@ -56,7 +56,7 @@ _ASSUMPTION = (
 
 
 class ScoringConfig(BaseModel):
-    """The `scoring` block of a grid; see `tagger_eval.Scoring` for each value."""
+    """The `scoring` block of a grid; see `tagger.scoring.Scoring` for each value."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -142,7 +142,7 @@ class _Run:
 
     @property
     def scoring(self) -> Scoring:
-        """The grid's scoring settings as `tagger_eval` takes them."""
+        """The grid's scoring settings as `tagger.scoring` takes them."""
         return Scoring(**self.grid.scoring.model_dump())
 
 

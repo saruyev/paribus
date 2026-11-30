@@ -13,9 +13,9 @@ import pytest
 from pydantic import Field, ValidationError
 
 from bench import asr as bench
+from paribus.components import asr as asr_module
+from paribus.components.asr import AsrConfig, register_asr
 from paribus.engine.audio import AudioData
-from paribus.engine.features import asr as asr_module
-from paribus.engine.features.asr import AsrConfig, register_asr
 from paribus.engine.types import TextSegment, Transcript
 
 
