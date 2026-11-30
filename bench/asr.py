@@ -267,8 +267,10 @@ def lid_languages(source: LidSource) -> dict[tuple[str, str, int | None], str | 
 
 
 def read_clips(manifests: list[Path], grid: Grid) -> list[Unit]:
-    """Every record of every set, pieces grouped, with the external LID's language (per
-    record, as the LID bench judged it) when the grid has one."""
+    """Every record of every set, pieces grouped, with the external LID's language.
+
+    The language is per record, as the LID bench judged it, and only when the grid has a LID.
+    """
     answers = lid_languages(grid.lid) if grid.lid else {}
     clips = []
     for manifest in manifests:
@@ -459,8 +461,10 @@ def print_table(rows: list[dict[str, Any]]) -> None:
 
 
 def write_run(manifests: list[Path], run: _Run, path: Path) -> None:
-    """Write what was run: grid, manifests, models' runtime and settings, skips,
-    failures, machine."""
+    """Write what was run.
+
+    That is the grid, manifests, models' runtime and settings, skips, failures and machine.
+    """
     document = {
         "grid": run.grid.model_dump(mode="json"),
         "manifests": [str(manifest.resolve()) for manifest in manifests],

@@ -91,8 +91,9 @@ class AsrConfig(BaseModel):
     @field_validator("languages", mode="before")
     @classmethod
     def _quoted(cls, value: Any) -> Any:
-        """Refuse a code YAML turned into a boolean, with the fix: unquoted, `no`
-        (Norwegian) reads as false, and the plain type error would not say why.
+        """Refuse a code YAML turned into a boolean, and say how to fix it.
+
+        Unquoted, `no` (Norwegian) reads as false, and the plain type error would not say why.
 
         Raises:
             ValueError: If an entry is a boolean.

@@ -35,8 +35,11 @@ class Engine(Protocol):
     """What a sidecar's engine provides; the loop does the protocol around it."""
 
     def hello(self) -> dict[str, Any]:
-        """The `hello` fields: sample_rate, languages, forces_language, engine, binding,
-        model, ctx_params. `ok`, `protocol` and `workers` are added by the loop."""
+        """The `hello` fields this engine answers.
+
+        They are sample_rate, languages, forces_language, engine, binding, model and
+        ctx_params. `ok`, `protocol` and `workers` are added by the loop.
+        """
         ...
 
     def run(self, samples: "array[float]", params: dict[str, Any]) -> dict[str, Any]:

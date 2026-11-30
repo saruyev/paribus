@@ -31,7 +31,7 @@ def _clip(text: str, reference: str | None = "a b c", **fields: object) -> AsrCl
 
 
 def test_normalization_ignores_case_punctuation_and_width() -> None:
-    """ "Thank you." and "thank you" are the same; full-width forms fold (NFKC)."""
+    """Normalizing makes "Thank you." and "thank you" the same; full-width forms fold (NFKC)."""
     assert normalize("  Thank you. ¿Qué?  ") == "thank you qué"
     assert normalize("\uff21\uff22\uff23")  # full-width ABC == "abc"
 

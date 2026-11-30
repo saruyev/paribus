@@ -148,8 +148,10 @@ def test_decoded_offsets_become_pieces_and_no_timestamps_one_open_piece() -> Non
 
 
 def test_settings_report_effective_values_not_the_config_s_nones() -> None:
-    """None in the generation config is greedy decoding at temperature 0, with timestamps;
-    the pipeline's stride defaults to a sixth of the chunk."""
+    """None in the generation config is greedy decoding at temperature 0, with timestamps.
+
+    The pipeline's stride defaults to a sixth of the chunk.
+    """
     asr, _ = _asr(long_form="chunked")
     settings = asr.settings()
     assert (settings["num_beams"], settings["temperature"]) == (1, 0.0)

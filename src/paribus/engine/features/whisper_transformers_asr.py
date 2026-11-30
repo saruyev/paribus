@@ -69,8 +69,10 @@ _WHEN_UNSET: dict[str, Any] = {"num_beams": 1, "temperature": 0.0, "do_sample": 
 
 
 class WhisperTransformersConfig(AsrConfig):
-    """Settings of Whisper on transformers; None leaves a value to the model's own
-    generation config, which is what transformers does by default.
+    """Settings of Whisper on transformers.
+
+    None leaves a value to the model's own generation config, which is what transformers
+    does by default.
 
     Attributes:
         model: Hugging Face repo of the weights.
@@ -108,8 +110,10 @@ class WhisperTransformersConfig(AsrConfig):
     condition_on_prev_tokens: bool | None = None
 
     def generation(self) -> dict[str, Any]:
-        """The arguments of `generate` this config sets, `options` included; None ones
-        are left out, so the model's generation config decides them."""
+        """The arguments of `generate` this config sets, `options` included.
+
+        None ones are left out, so the model's generation config decides them.
+        """
         fields = {
             "num_beams": self.num_beams,
             "temperature": tuple(self.temperature)
@@ -164,12 +168,14 @@ class WhisperTransformersAsr:
         return transcribe_channels(audio, self.sample_rate, self._one, language)
 
     def runtime(self) -> dict[str, str]:
-        """transformers and torch versions, device and precision."""
+        """Versions of `transformers` and torch, device and precision."""
         return dict(self._open().runtime)
 
     def settings(self) -> dict[str, Any]:
-        """What decoding actually used: the model's generation config, what transformers
-        does when that config says nothing, what this adapter always sets, and the fields.
+        """What decoding actually used.
+
+        That is the model's generation config, what transformers does when that config says
+        nothing, what this adapter always sets, and the fields.
 
         A None in the generation config is not a setting; it means "greedy, no
         fallback", so the effective value is reported instead.
