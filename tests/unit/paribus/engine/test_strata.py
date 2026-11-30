@@ -118,24 +118,24 @@ def test_own_axis_types_plug_in_through_the_registry() -> None:
 
 def test_group_key_keeps_groups_and_lone_records_apart() -> None:
     """A group id equal to another record's id does not merge the two."""
-    assert group_key(_record("x", group="call-1")) == "group:call-1"
-    assert group_key(_record("call-1")) == "record:call-1"
+    assert group_key(_record("x", group="rec-1")) == "group:rec-1"
+    assert group_key(_record("rec-1")) == "record:rec-1"
 
 
 def test_group_strata_groups_records_and_takes_the_majority_stratum() -> None:
-    """Chunks of one call form one group; disagreeing chunks mark it mixed."""
+    """Chunks of one recording form one group; disagreeing chunks mark it mixed."""
     axes = [build_stratifier({"type": "bins", "key": "speech_ratio", "edges": [0.1]})]
-    records = [_record("c1", "call"), _record("c2", "call"), _record("c3", "call"), _record("x")]
+    records = [_record("c1", "rec"), _record("c2", "rec"), _record("c3", "rec"), _record("x")]
     features = {
         "c1": {"speech_ratio": 0.0},
         "c2": {"speech_ratio": 0.9},
         "c3": {"speech_ratio": 0.8},
     }
 
-    call, lone = group_strata(records, axes, features)
+    rec, lone = group_strata(records, axes, features)
 
-    assert (call.key, call.records, call.stratum, call.mixed) == (
-        "group:call",
+    assert (rec.key, rec.records, rec.stratum, rec.mixed) == (
+        "group:rec",
         ("c1", "c2", "c3"),
         (">= 0.1",),
         True,

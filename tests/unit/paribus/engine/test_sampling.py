@@ -14,11 +14,11 @@ def _record(record_id: str, group: str | None = None, **meta: MetaValue) -> Samp
     return SampleRecord(id=record_id, audio=Path(f"{record_id}.wav"), group_id=group, meta=meta)
 
 
-def _calls(customer: str, count: int, chunks: int = 1) -> list[SampleRecord]:
-    """Return `count` calls of one customer, each cut into `chunks` records."""
+def _recordings(customer: str, count: int, chunks: int = 1) -> list[SampleRecord]:
+    """Return `count` recordings of one customer, each cut into `chunks` records."""
     return [
-        _record(f"{customer}-{call}-{chunk}", f"{customer}-{call}", customer=customer)
-        for call in range(count)
+        _record(f"{customer}-{item}-{chunk}", f"{customer}-{item}", customer=customer)
+        for item in range(count)
         for chunk in range(chunks)
     ]
 
@@ -38,8 +38,8 @@ def test_holdout_count_rounds_half_up_and_keeps_both_sides(
 
 
 def test_a_group_never_lands_on_both_sides() -> None:
-    """All chunks of a call go to the same side."""
-    records = _calls("a", 20, chunks=3)
+    """All chunks of a recording go to the same side."""
+    records = _recordings("a", 20, chunks=3)
 
     result = split(records, _BY_CUSTOMER)
 
@@ -51,7 +51,7 @@ def test_a_group_never_lands_on_both_sides() -> None:
 
 def test_every_stratum_is_split_by_its_own_share() -> None:
     """A small customer is not swallowed by a big one: each gets its holdout share."""
-    result = split(_calls("big", 40) + _calls("tiny", 4), _BY_CUSTOMER)
+    result = split(_recordings("big", 40) + _recordings("tiny", 4), _BY_CUSTOMER)
 
     by_label = {report.labels["customer"]: report for report in result.strata}
     assert (by_label["big"].groups, by_label["big"].holdout_groups) == (40, 20)
@@ -61,7 +61,7 @@ def test_every_stratum_is_split_by_its_own_share() -> None:
 
 def test_the_same_seed_draws_the_same_groups_in_any_input_order() -> None:
     """Determinism: the draw depends on seed and keys, not on the order of the input."""
-    records = _calls("a", 30)
+    records = _recordings("a", 30)
 
     first = split(records, _BY_CUSTOMER)
     again = split(list(reversed(records)), _BY_CUSTOMER)
@@ -72,11 +72,11 @@ def test_the_same_seed_draws_the_same_groups_in_any_input_order() -> None:
 
 
 def test_adding_a_group_moves_at_most_one_old_group() -> None:
-    """New data does not reshuffle the split: one new call moves at most one old call."""
+    """New data does not reshuffle the split: one new group moves at most one old group."""
     for seed in range(50):
         plan = _BY_CUSTOMER.model_copy(update={"seed": seed})
-        before = split(_calls("a", 40), plan)
-        after = split(_calls("a", 41), plan)
+        before = split(_recordings("a", 40), plan)
+        after = split(_recordings("a", 41), plan)
 
         old_ids = set(before.explore) | set(before.holdout)
         moved = (set(before.holdout) ^ set(after.holdout)) & old_ids
@@ -84,12 +84,12 @@ def test_adding_a_group_moves_at_most_one_old_group() -> None:
 
 
 def test_report_counts_records_and_mixed_groups() -> None:
-    """Records are counted per side; a call whose chunks disagree is reported as mixed."""
+    """Records are counted per side; a recording whose chunks disagree is reported as mixed."""
     records = [
-        *_calls("a", 4, chunks=2),
-        _record("m-1", "mixed-call", customer="a"),
-        _record("m-2", "mixed-call", customer="a"),
-        _record("m-3", "mixed-call", customer="b"),
+        *_recordings("a", 4, chunks=2),
+        _record("m-1", "mixed", customer="a"),
+        _record("m-2", "mixed", customer="a"),
+        _record("m-3", "mixed", customer="b"),
     ]
 
     (report_a,) = [r for r in split(records, _BY_CUSTOMER).strata if r.labels["customer"] == "a"]
@@ -109,7 +109,7 @@ def test_a_lone_group_stays_in_explore() -> None:
 
 def test_without_axes_everything_is_one_stratum() -> None:
     """No strata configured: one stratum with empty labels."""
-    result = split(_calls("a", 10), SplitPlan())
+    result = split(_recordings("a", 10), SplitPlan())
 
     assert [report.labels for report in result.strata] == [{}]
     assert len(result.holdout) == 5
@@ -127,6 +127,6 @@ def test_plan_fails_when_read_if_an_axis_is_bad() -> None:
 
 def test_split_round_trips_through_json() -> None:
     """A split is stored as JSON and read back unchanged, plan included."""
-    result = split(_calls("a", 6), _BY_CUSTOMER)
+    result = split(_recordings("a", 6), _BY_CUSTOMER)
 
     assert type(result).model_validate_json(result.model_dump_json()) == result

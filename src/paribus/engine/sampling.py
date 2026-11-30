@@ -1,6 +1,6 @@
 """Held-out splits and samples of real records, drawn per stratum and by whole groups.
 
-A split puts every group (a call, a conversation, a lone record) wholly on one side:
+A split puts every group (the pieces of one recording, or a lone record) wholly on one side:
 `explore`, where slices are searched for, or `holdout`, where fixes are tested on data
 the search never saw (architecture section 8). Nothing is cut inside a record or a
 group; a split only decides which whole groups go where.
@@ -9,7 +9,7 @@ Which groups go to the holdout is decided by no property of the data: inside eac
 stratum, groups are ordered by `sha256(seed, group key)` and the first ones are taken.
 That order is random-looking but reproducible, and a group's place in it depends only on
 the seed and its own key. Adding one group to a stratum moves at most one old group to
-the other side; adding many moves a few (in a simulation, 40 calls grown to 80 moved
+the other side; adding many moves a few (in a simulation, 40 groups grown to 80 moved
 about one), where a reshuffle would move half of them.
 """
 

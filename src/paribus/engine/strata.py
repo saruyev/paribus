@@ -194,7 +194,7 @@ class Group:
         records: Ids of the group's records, in input order.
         stratum: The stratum most of the records have; on a tie, the first in sort order.
         mixed: True if the records do not all have that stratum (e.g. chunks of one
-            call in different speech-ratio bins); reports count such groups.
+            recording in different speech-ratio bins); reports count such groups.
     """
 
     key: str
