@@ -20,7 +20,7 @@ emptied rather than migrated.
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -272,3 +272,25 @@ def _schema_version(db: sqlite3.Connection) -> int:
     """Return the file's schema version; 0 for a new file."""
     (current,) = db.execute("PRAGMA user_version").fetchone()
     return int(current)
+
+
+def cached[T](
+    cache: FeatureCache, key: CacheKey, adapter: TypeAdapter[T], compute: Callable[[], T]
+) -> T:
+    """Return the answer under `key`, computing and storing it on a miss.
+
+    `compute` runs only on a miss, so the audio is decoded and the model runs only then.
+    An exception from `compute` is not stored: a crash or an out-of-memory error must
+    not stick to the audio for good, and the next run tries again.
+
+    Example:
+        >>> fingerprint = Fingerprint.of("vad", config, {"feature": "1"})
+        >>> key = CacheKey.for_record(record, fingerprint)
+        >>> spans = cached(cache, key, SPANS, lambda: vad.speech(load_audio(record)))
+    """
+    hit = cache.get(key, adapter)
+    if hit is not None:
+        return hit
+    value = compute()
+    cache.put(key, value, adapter)
+    return value
