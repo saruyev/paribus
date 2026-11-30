@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: design, 2026-11-27. Stage 1 is not built yet.
+Status: 2026-11-30. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). The engine, the agent and the CLI are not built yet.
 
 ---
 
@@ -15,7 +15,7 @@ A team runs an ASR pipeline. Something is wrong: invented text, high cost, slow 
 paribus does that loop:
 
 1. **Symptom**: a description plus a sample of real inputs and the pipeline's outputs.
-2. **Signals**: it decides, per sample, whether the symptom is present, using the best quality signal available (section 4).
+2. **Signals**: it decides, per record, whether the symptom is present, using the best quality signal available (section 4).
 3. **Features**: it computes interpretable features of each input and output (speech ratio, music, noise, language, duration, …).
 4. **Slices**: it finds slices of the input where the symptom concentrates, and prices them: share of traffic, share of the symptom, money, latency.
 5. **Fixes**: it proposes interventions (drop, trim, preprocess, reroute, change model or parameters) and verifies each with a controlled experiment, including the damage the fix causes.
@@ -30,6 +30,11 @@ paribus does that loop:
 ### Why an agent
 Feature computation, statistics and experiments are deterministic code. The agent does what that code cannot: read the symptom, choose which signals and features matter, form hypotheses, look at examples, decide which slices are worth testing, design the experiment for each fix, and explain the result. It never produces a number.
 
+### What counts as evidence
+- **Real data decides.** Whether a feature, a model or a fix is worth anything is judged on the user's own pipeline data: does a slice explain the symptom, does a fix move it in a controlled experiment. Public corpora are cleaner than real calls, so a comforting number on LibriSpeech proves nothing about a deployed pipeline.
+- **Synthetic sets measure sensitivity only.** A built test set ([testsets](../testsets/README.md)) tells what a known, added corruption does: does a tagger's music score rise when music is mixed in, at what SNR a VAD starts losing words. It is never used for an absolute claim such as "false positives on clean audio", because the "clean" source has its own noise that real data would count.
+- **Strata, not random samples.** Real traffic depends on the customer, the region, the hour, the codec. A random sample hides the strata where an estimate is badly wrong, and fixes are decided per stratum anyway. Every check on user data samples per stratum (from metadata and from audio features), reports per stratum, and flags strata with too few clips.
+
 ### Non-goals
 - Not an ASR model and not a VAD. paribus ships no segmentation or filtering algorithm of its own; fixes use public components (for example Silero VAD) or the user's own.
 - Not a monitoring SaaS. It runs locally, on the user's data, on demand.
@@ -42,7 +47,7 @@ Feature computation, statistics and experiments are deterministic code. The agen
 
 1. **Try it**: `uvx paribus demo` replays a recorded investigation on the bundled example (public speech with injected silence, music and noise). No key, no download.
 2. **Point at data**: `paribus init` writes `paribus.yaml`: where the inputs are (a folder or a manifest), where the existing outputs are (if any), which ASR adapter runs the pipeline for experiments, and what the cost model is.
-3. **Profile**: `paribus profile` computes features for a sample (default 2,000 inputs) and shows the input landscape: duration, speech ratio, music, noise, language, duplicates. This step alone often answers the question.
+3. **Profile**: `paribus profile` computes features for a sample, drawn per stratum (customer, region, hour, codec, channels, duration, as the metadata and the audio allow), and shows the input landscape per stratum: duration, speech ratio, music, noise, language, duplicates. This step alone often answers the question.
 4. **Investigate**: `paribus investigate "transcripts contain text that was never said"` runs the loop: signals → slices → fixes → experiments.
 5. **Label on demand**: when the signals disagree or confidence is low, paribus asks for labels on a small, chosen set (`paribus label`: plays audio, shows the transcript, one key per verdict).
 6. **Report**: `paribus report` writes markdown with the slices, their price, the verified fixes and their side effects, and the experiments behind each claim.
@@ -59,9 +64,11 @@ Example finding:
 
 | Concept | Meaning |
 |---|---|
-| **Sample** | one input (audio file or segment) with metadata, and the pipeline output for it, if known |
+| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, channel, metadata, the reference and the pipeline's output if known |
+| **Group** | the records cut from one recording (`group_id`, each with its `offset`); a recording the pipeline sends in pieces is scored and compared as a whole |
+| **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale) |
 | **Symptom** | the problem in the user's words, mapped to one or more signals |
-| **Signal** | a per-sample judgement that the symptom is present, with its source and reliability (section 4) |
+| **Signal** | a per-record judgement that the symptom is present, with its source and reliability (section 4) |
 | **Feature** | an interpretable value computed from an input or an output |
 | **Slice** | a rule over features (`speech_ratio < 0.1`, `music_prob > 0.5 and duration > 30s`) |
 | **Fix** | an intervention: filter, preprocessing, routing, model or parameter change |
@@ -79,7 +86,9 @@ Most real pipelines have no reference transcripts. paribus uses the best signal 
 | 1 | **Output heuristics**: text where VAD finds no speech, repetition loops, compression ratio, words per second of speech out of range, known filler phrases, empty output | free | model-agnostic |
 | 1 | **Model-specific confidence**: e.g. `no_speech_prob`, `avg_logprob` for Whisper-family models, word confidences from APIs | free | declared by the ASR adapter profile |
 | 2 | **Cross-model disagreement**: run a second ASR model, preferably from another family, and measure disagreement (WER between the two) | compute | strong without labels; the two models' errors should not be correlated |
-| 3 | **Gold labels**: reference transcripts if the user has them, or a small set paribus asks for | human time | paribus chooses which samples to label (disagreements, slice boundaries), not a random sample |
+| 3 | **Gold labels**: reference transcripts if the user has them, or a small set paribus asks for | human time | paribus chooses which records to label (disagreements, slice boundaries), not a random sample |
+
+A model-specific signal is only as good as the model and runtime that produce it: Whisper turbo in faster-whisper returns `no_speech_prob` 0.0 on every clip, so its usefulness is measured per model and runtime, never assumed from the model family.
 
 Every signal has a measured reliability: once some gold labels exist, paribus reports how well each cheaper signal agrees with gold, and weights them accordingly. A finding states which rung it rests on.
 
@@ -103,7 +112,7 @@ Every signal has a measured reliability: once some gold labels exist, paribus re
  └───────────┬─────────────────────────────────────────────────┬───────────────────────────┘
              │ ASR adapters / fix components                   │
              ▼                                                 ▼
-  local models │ API models │ user pipeline           Store (SQLite + feature cache + raw results)
+  in-process │ HTTP server │ sidecar │ user pipeline   Store (SQLite + feature cache + raw results)
                                                                │
  LLM layer (provider-neutral, profiles, record/replay) ◄── Session    ▼
                                                         Report (markdown + plots)
@@ -115,19 +124,38 @@ Rules that hold the design together:
 - **Actions are tool calls with validated arguments.** No shell, no arbitrary code on the user's data in Stage 1.
 - **No vendor SDK in the core**, for the agent's LLM and for ASR models alike: both are adapters.
 
+### 5.1 Audio contract
+
+- **Audio passes through untouched.** Every component (VAD, tagger, LID, ASR, a fix) gets the audio as the pipeline has it: its own sample rate, all its channels. Nothing upstream resamples it or mixes it to mono, and a component hands the audio on as it got it.
+- **A component resamples its own copy.** A model that needs 16 kHz (Silero, ECAPA) or 32 kHz (EfficientAT) resamples a private copy. Resampling the same audio twice is an accepted cost; changing what the next component sees is not.
+- **Channels are never mixed.** Averaging the two sides of a call mixes two speakers. Every component answers per channel (VAD spans, tag scores, language scores, transcripts), and features keep the channel.
+- **Decoding is done once**, in memory; files are never rewritten.
+
+### 5.2 Extension points
+
+Every component kind has a registry: `register_vad`, `register_tagger`, `register_lid`, `register_asr` (and `register_family` for prompted transformers models), `register_source` for data, `register_op` for test-set operations. A user adds their own model, source or operation from a module of their own, named in the config (`plugins:`); nobody edits a paribus module to customize it. Built-in components are registered the same way.
+
 ---
 
 ## 6. Feature packs
 
 A feature pack declares features, how to compute them, their type and a human-readable description the agent can read. Packs are registered by name; a new pack is a class plus a registration.
 
-**`audio` (Stage 1)**: duration, sample rate, channels, codec; loudness, peak, clipping ratio; estimated SNR; speech ratio, number of speech segments and longest non-speech gap (from a public VAD); music and noise probability (from a public audio-tagging model); spoken-language probability (from a public language-ID model); near-duplicate fingerprint.
+**`audio` (Stage 1)**: duration, sample rate, channels, codec; loudness, peak, clipping ratio; estimated SNR; speech ratio, number of speech segments and longest non-speech gap (from a public VAD); music and noise probability (from a public audio-tagging model); spoken-language probability (from a public language-ID model); near-duplicate fingerprint. All per channel.
 
 **`asr_output` (Stage 1)**: empty output; words, words per second of detected speech; repetition ratio; compression ratio; non-speech-text ratio (text during VAD silence, using timestamps when available); language of the text vs detected spoken language.
 
 **`asr_model` (Stage 1, per adapter)**: confidence-type values the model exposes (e.g. `no_speech_prob`, `avg_logprob`, word confidence).
 
-Feature extractors use public models and libraries only; the concrete choices are pinned in `config/features/*.yaml` with their licenses, and checked to run on a laptop (developed on an M1 Pro, 32 GB). Features are cached by content hash, so re-running an investigation does not recompute them.
+Feature extractors use public models and libraries only. Each was chosen on its own benchmark in T0 (the guides in [bench](../bench/README.md) say how, and how to rerun them on your audio):
+
+| Component | Choice | Why, and the limits found |
+|---|---|---|
+| VAD | **Silero v6**, threshold 0.5 by default, 0.7 when the VAD trims audio before ASR; WebRTC as the baseline | Silero holds up under music, noise and telephone audio; WebRTC calls most music and noise speech. Any VAD fires on the other speaker leaking into a channel (bleed): that is a fix to make, not a VAD to choose ([vad](../bench/README.md)) |
+| Audio tagger | **EfficientAT mn10** for music; AST as the fallback | Finds added music even at SNR 20 and is much faster than AST. Both are weak on noise, so noise comes from the SNR estimate, not the tagger, until a follow-up shows otherwise ([tagger](../bench/tagger.md)) |
+| Language ID | **SpeechBrain ECAPA VoxLingua107**, 5 s windows, `log_mean` pooling, restricted to the languages the pipeline expects; 3 s windows to find a switch inside a clip | The closed list is worth the most (open mode errs into tail languages). Under 3 s of speech the answer is not trusted ([lid](../bench/lid.md)) |
+
+The pins (model revisions, licenses, settings) live in the shipped grids in `bench/grids/` today; `config/features/*.yaml` takes them over when the feature packs are built. Features are cached by content hash, so re-running an investigation does not recompute them.
 
 ---
 
@@ -150,13 +178,24 @@ The engine searches for slices; the agent steers the search and interprets it.
 | filter | drop inputs in a slice (no speech, duplicates, wrong language) |
 | preprocess | trim non-speech with a public VAD, resample, loudness-normalise, denoise |
 | route | send a slice to another model or path |
-| model / parameters | another ASR model, decoding parameters exposed by the adapter |
+| model / runtime / parameters | another ASR model, the same weights in another runtime, decoding parameters or runtime defaults exposed by the adapter |
+| chunking | re-chunk the pipeline's pieces, merge short ones (with overlap), pack short records of different groups into one request to meet a per-request billing minimum |
 | user-defined | a Python callable the user registers as a fix |
+
+Candidates the T0 benchmarks already point at:
+- **Cross-channel gating** on stereo calls: keep a channel's speech only where that channel is louder than the other, because every VAD fires on the other speaker's leak.
+- **Closed language list** for LID and forced language for ASR, from the languages the traffic actually has.
+- **Split by language**: find a switch with 3 s LID windows, transcribe each part with its language forced, instead of letting the model translate or garble the insert.
+- **VAD trim** at a stricter threshold before ASR, against hallucinations on music, noise and silence.
+- **Runtime defaults**: the same Whisper weights loop on a long clip under music with faster-whisper's defaults (beam 5, temperature fallback, previous text as context) and do not with greedy decoding in transformers.
+
+**Fixes that change the record set** (chunking, merging, packing) carry an offset map: `(out_start, out_end, source_record, source_start)` for every output span, covering cuts, merges and overlaps. Results are mapped back and compared per group (`group_id` + `offset`), words duplicated at an overlapping seam are removed, and the side effects are measured: words lost or misattributed at a seam, context from one record bleeding into another. Packing records of different groups is allowed only where the user's privacy or tenant rules allow it; that is a precondition of the fix, not a side effect.
 
 **Experiment protocol**
 - Held-out sample, never used to find the slice.
 - Paired design: the same inputs through the unchanged pipeline and the fixed one.
 - Primary metric: the symptom rate on the chosen signal rung.
+- Cost from the cost model, which knows the provider's billing unit, per-request minimum and rounding, so a fix that shortens audio but adds requests is priced honestly.
 - **Side effects are first-class**: WER on the gold subset if any, speech wrongly removed (measured with a reference model or gold on what the fix cut), inputs wrongly dropped, latency, cost.
 - Statistics: paired bootstrap CIs, effect sizes, multiple-testing correction across fixes.
 - Repeat runs where the pipeline is non-deterministic; timing metrics use warmup and interleaving.
@@ -225,17 +264,63 @@ class SessionState(TypedDict):
 
 ## 10. ASR adapters
 
+paribus ships no ASR model. A model is an `Asr` (`engine/features/asr.py`):
+
 ```python
-class ASRAdapter(Protocol):
-    profile: ASRProfile                      # name, signals it exposes, cost model, limits
-    def transcribe(self, audio: AudioRef, params: Params) -> Transcript  # text, segments, timestamps, confidences
+class Asr(Protocol):
+    languages: Sequence[str]  # what the model card says it knows
+    forces_language: bool  # can it be told which language to expect
+
+    def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]: ...
+
+    # framework, versions, device, precision, build
+    def runtime(self) -> dict[str, str]: ...
+
+    # every setting applied, the runtime's defaults included
+    def settings(self) -> dict[str, Any]: ...
+
+    def close(self) -> None: ...
 ```
 
-- Model choice is configuration. Stage 1 ships two local adapters that run on a laptop (one current open model as the default, one from a different family as the reference for disagreement), chosen after checking what runs well on Apple Silicon; a Whisper-family adapter, because many deployed pipelines use it; and one API adapter as an example of the remote path.
-- **User pipeline adapter**: a Python callable `transcribe(audio, params) -> Transcript`, so the user's real pipeline (with its own preprocessing) can be the system under test.
+One transcript per channel; `language=None` leaves the language to the model. The full pipeline adapter (cost model, model-specific signals as `asr_model` features) is built on top of this protocol in a later task.
+
+- **User pipeline adapter**: the user's own pipeline, with its own preprocessing, registered as an `Asr`, so it can be the system under test.
 - **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter.
-- Model-specific signals are declared by the adapter profile and become `asr_model` features.
-- **The runtime is a variable, not a fixed choice.** The same weights behave differently in faster-whisper, transformers, whisper.cpp or a user's own engine (chunking, decoding defaults, quantization), so each model + runtime pair is its own adapter, compared like models, and every run records the runtime and every setting it applied. A runtime is measured as the user builds and runs it: no wrapper of ours that changes its build, version or defaults. Engines outside Python run in their own process behind the [sidecar protocol](sidecar-protocol.md).
+
+### 10.1 The runtime is a dimension
+
+The same weights behave differently in faster-whisper, transformers, whisper.cpp, vLLM or a user's own engine: chunking, a built-in VAD, decoding defaults, quantization. So a comparison is a grid of **model × runtime × settings**, and paribus helps choose the runtime, not only the model.
+
+- One entry is one model in one runtime with one set of settings. Each runtime is its own type; its settings are typed fields named and defaulted as the runtime names them, and `options` passes anything else through as written (unchecked, reported back by `settings()`).
+- **Measured as deployed.** Production ASR runs on GPUs, so runtimes that exist only on a Mac (MLX) are not supported, not even as plugins. No wrapper of ours may change a runtime's build, version or defaults, or add latency the native runtime does not have: whisper.cpp is built from the user's checkout with the user's flags, not taken from someone's Python binding.
+- Every run records `runtime()` and `settings()`; without both, two runs cannot be told apart or repeated. Speed is reported twice: `rtf` from the engine's own time where it reports one, `wall_rtf` for the whole round trip.
+
+| Type | Runtime |
+|---|---|
+| `faster-whisper` | CTranslate2 |
+| `whisper-transformers` | Whisper in Hugging Face transformers |
+| `transformers-asr` | any other ASR model transformers carries (Parakeet, Canary, Qwen3-ASR, wav2vec2...); prompted families added with `register_family` |
+| `openai-http` | any server with OpenAI's `/v1/audio/transcriptions` (vLLM, speaches, whisper.cpp server, the user's own); what the server does on top of the model is unknown, so `settings()` says `server_defaults: unknown` and the user declares what they know in `server_notes` |
+| `sidecar` | any engine in its own process, speaking the [sidecar protocol](sidecar-protocol.md) (length-prefixed JSON over stdin/stdout): the whisper.cpp shim in `native/whisper_shim`, NeMo in `sidecars/nemo` (its own venv and lock), the user's C++, Rust, Go or C# service. Python sidecars use the dependency-free `paribus-sidecar` SDK; `make sidecar-check` checks one before it enters a grid |
+
+No paid cloud ASR APIs for now; a hosted model is reached through `openai-http` when needed.
+
+### 10.2 Failures and language are results
+
+- **A model that fails on a clip** (a port that cannot take audio past its encoder's length, a sidecar that died) does not stop the run: the clip is recorded as `failed` with the error, and how often a model breaks is part of its result. paribus does not chunk long audio for a model that does not; how it copes past its training length is measured.
+- **No skip for "cannot detect a language".** A model run without a language that writes garbage (Canary prompted as English translating Spanish) has given its answer; it is measured, not excused.
+- **Where the language comes from** is compared in four modes: `auto` (the model decides), `forced-lid` (an external LID's answer), `hybrid` (the LID only when the model is unsure or disagrees, both runs paid for) and `oracle` (the truth, the ceiling). A model that cannot be told the language runs in `auto` only, and the skips are counted.
+
+### 10.3 Models chosen in T0
+
+Candidates for the default and the disagreement reference, from a smoke on the Mac ([asr](../bench/asr.md)): **Qwen3-ASR 1.7B** (best overall, no text on non-speech), **Parakeet TDT 0.6B v3** (fast, no text on non-speech, 25 European languages only, cannot be told the language), **Canary 1B v2** (in transformers and in the NeMo sidecar; in transformers it fails on audio past its encoder's length, so long audio is an open question), and **Whisper large-v3-turbo**, fastest in whisper.cpp, because many deployed pipelines use it (it writes "Thank you." over music). The final picks come from the full grid on a GPU (RTX 3080), with Voxtral served by vLLM added.
+
+### 10.4 After ASR (planned)
+
+Three components the pipeline often runs after the model, each needing its own benchmark and component type:
+- **Timestamps**: not every model gives them and the ones given are often imprecise; the question per setup is whether a forced aligner is needed (truth: LibriSpeech word alignments).
+- **Diarization**: who spoke when, for mono recordings of several speakers.
+- **Formatting / ITN**: the model's own punctuation and number formatting (Whisper has invented whole segments doing it) versus a separate text-normalization step, and currency, date and number formats.
 
 ---
 
@@ -278,10 +363,13 @@ Audio and transcripts are the user's data, often personal.
 
 ## 14. Test suite and benchmark
 
-paribus must prove it finds real causes and does not invent them. The test suite builds datasets where the truth is known:
+paribus must prove it finds real causes and does not invent them. Two tools beside the package (`testsets/` and `bench/`, nothing in `paribus` depends on them) give it data with a known truth:
 
-- **Corrupted public speech**: clean speech from public corpora, with injected silence padding, music beds, noise at controlled SNR, codec degradation, language mixing and duplicates, each in a known share of samples. Licenses are checked and recorded per dataset.
-- **WildASR** and similar public ASR robustness sets for realistic conditions.
+- **[testsets](../testsets/README.md)** builds sets from public speech, damaged on purpose. A YAML recipe names the speech sources (Hugging Face datasets at pinned revisions, folders, manifests; each with its license), the backgrounds (music, noise, filtered by license) and the conditions, each a chain of operations: mix at an SNR, pad with silence or a noise floor, codecs (μ-law, low-bitrate opus), gain, resample, long clips joined from consecutive phrases, pieces split the way a pipeline would, two-speaker stereo calls with cross-channel bleed, code-switch inserts of another language. Sources and operations are plugins (`register_source`, `register_op`). The design is **paired**: every condition holds the same phrases, so a difference comes from the condition. The truth is built in: `speech_segments` (exact from forced alignments, or utterance bounds only, marked as such), `language_spans`, the background and SNR mixed in. Rebuilds are byte-identical, and `sources.json` records every input's revision and license. The data is never committed.
+- **[bench](../bench/README.md)** scores components on those sets with the same protocols paribus runs (VAD, tagger, LID, ASR), from YAML grids, writing `clips.jsonl`, `summary.csv` per stratum and `run.json` (runtime, applied settings, skips, failures, code version, machine). It is how the T0 components were chosen, and how a user checks them on their own audio.
+- **WildASR** and similar public ASR robustness sets for realistic conditions (planned).
+
+Per the evidence rules (section 1), these sets measure sensitivity to known corruption; whether a feature or a fix matters is decided on real data.
 
 Measured:
 - **Slice recovery**: precision and recall of the true corrupted slices; false slices reported.
@@ -296,6 +384,7 @@ Measured:
 
 - Layered settings via pydantic-settings: code defaults → `config/base.yaml` → `config/<env>.yaml` (`PARIBUS_ENV`: dev, ci, live) → `PARIBUS_*` env vars.
 - `paribus.yaml` describes one dataset and pipeline; it is the user's file.
+- Dependencies are extras: one per component (`vad`, `tagger`, `lid`, `hf`) and one per ASR runtime (`faster-whisper`, `whisper-transformers`, `transformers-asr`), so a grid installs only what it compares. The torch build is chosen per environment by mutually exclusive extras: `cpu` today, a CUDA build added for GPU runs. Engines with dependencies that conflict with ours (NeMo) live in a sidecar with their own environment and lock.
 - Secrets: profiles name a secret, never a value. Resolution: env var → `*_FILE` → OS keychain (`[keychain]` extra). Held as `SecretStr`, no `.env` autoload; a test asserts that no secret reaches cassettes, logs, results or spans.
 
 ---
@@ -312,8 +401,10 @@ Measured:
 paribus/
   src/paribus/
     agent/        graph.py  state.py  guards.py  prompts/
-    engine/       data.py  features/  signals.py  slices.py  impact.py  experiments.py  verifier.py
-    adapters/     asr/  (local models, whisper-family, api, user pipeline)
+    engine/       audio.py  data.py  hf.py  registry.py  types.py
+                  features/  (VAD, tagger, LID, ASR runtimes, their scoring)
+                  signals.py  slices.py  impact.py  experiments.py  verifier.py
+    adapters/     asr/  (the full pipeline adapter on top of features/asr.py; empty today)
     fixes/        filters.py  preprocess.py  routing.py
     tools/        mcp_server.py
     llm/          protocol.py  factory.py  profiles.py  strategies/  providers/  cassettes.py
@@ -323,24 +414,31 @@ paribus/
     settings/     app.py  secret_providers.py
     cli.py
   config/         base.yaml  dev.yaml  ci.yaml  live.yaml  models/  features/  asr/
-  testsets/       build scripts for the corrupted public test sets (data itself is not committed)
+  testsets/       test-set builder and recipes (data itself is not committed)
+  bench/          component benchmarks and their grids
+  sidecars/       sdk/ (paribus-sidecar, no dependencies)  nemo/ (own pyproject and lock)
+  native/         whisper_shim/ (C++ whisper.cpp sidecar, built from the user's checkout)
   examples/       demo dataset manifest + recorded session
   cassettes/
-  docs/           architecture.md  sessions/   (annotated example investigations)
+  docs/           architecture.md  sidecar-protocol.md  sessions/ (annotated example investigations)
   tests/          unit/paribus/<package>/test_<file>.py  integration/
   Makefile  pyproject.toml  README.md
 ```
 
 ---
 
-## 18. Stage 1 scope (≈2 weeks) - definition of done
+## 18. Stage 1 scope - definition of done
 
-- [ ] Data loading from a folder or manifest; sampling and held-out splits.
+No fixed timebox: usefulness on real data comes before dates. The task list and its order live in the project's task board.
+
+- [x] Data loading from a folder, a manifest or a Hugging Face dataset.
+- [x] Components chosen on benchmarks: VAD, audio tagger, LID, ASR candidates (T0).
+- [ ] Sampling per stratum and held-out splits.
 - [ ] Feature packs `audio`, `asr_output`, `asr_model`, cached by content hash, running on a laptop.
 - [ ] Signal ladder rungs 1-3, including cross-model disagreement and the labelling CLI.
 - [ ] Slice search with statistics and impact (traffic, symptom share, cost).
 - [ ] Fix experiments: filter, VAD trim, route; paired design; side-effect metrics.
-- [ ] ASR adapters: two local models, a Whisper-family adapter, the user-pipeline adapter.
+- [ ] ASR adapter on top of the runtime types: cost model, model-specific signals, the user-pipeline adapter; final model picks from the GPU grid.
 - [ ] LangGraph agent with checkpointed state, budget, claim verifier, loop guard.
 - [ ] LLM layer: protocol, profiles, strategies; `anthropic`, `openai_compat`, `replay`, `fake`.
 - [ ] CLI: `demo`, `init`, `profile`, `investigate`, `label`, `report`, `resume`.
@@ -348,7 +446,7 @@ paribus/
 - [ ] `demo` and CI in replay mode.
 - [ ] README: the problem, the demo, one annotated investigation.
 
-**Cut line**: if features and slices are not reliable on the corrupted test set by day 5, drop the API adapter and routing fixes, and keep profiling + slices + filter/trim experiments solid.
+**Priority if something has to give**: profiling, slices and filter/trim experiments solid first; routing fixes after.
 
 ## 19. Stage 2
 - More fixes (denoise, loudness, chunking strategies via public components) and parameter search for fixes.
@@ -356,6 +454,7 @@ paribus/
 - `paribus mcp` for interactive use from Claude Code and similar clients.
 - Feature packs for other modalities (text pipelines, vision) through the same engine.
 - Agent model comparison across profiles.
+- Embeddings in slice search (clusters of similar audio), next to the interpretable features.
 
 ---
 
@@ -369,13 +468,27 @@ paribus/
 | Numbers | computed only by the engine; claims verified against the store |
 | Models | ASR models and agent LLMs are both adapters; no vendor lock-in |
 | Fix components | public libraries/models or user-provided only |
-| Data | public datasets and synthetic corruption only |
+| Data | the user's own data for investigations; public datasets and synthetic corruption only for paribus's own tests and examples |
+| Evidence | real data decides; synthetic sets measure sensitivity to known corruption; sampling and reporting per stratum |
+| Audio | passed untouched (native rate, all channels); each component resamples its own copy; per-channel answers, never a downmix |
+| Extension | registries and plugins for every component kind; no user edits a paribus module |
+| ASR runtime | a grid dimension (model × runtime × settings), every setting reachable (typed fields + `options`); measured as deployed, GPU in production, no Mac-only runtimes, no wrappers that change the runtime |
+| Engines outside our environment | sidecar protocol v1 (whisper.cpp shim, NeMo, the user's own engine) |
+| ASR cloud APIs | none for now |
+| Model failures | recorded as `failed` per clip, never fatal; no skip for a model that cannot detect a language |
+| VAD | Silero v6 (0.5 default, 0.7 for trim); WebRTC baseline |
+| Audio tagger | EfficientAT mn10, music only; AST fallback |
+| Language ID | ECAPA VoxLingua107, 5 s windows, `log_mean`, closed language list; 3 s windows for switches; under 3 s of speech not trusted |
+| Torch | build per environment through mutually exclusive extras |
 | Reproducibility | analysis recomputable from stored data; agent decisions via record/replay |
 | Agent tracing | Arize Phoenix |
 | Packaging | uv, src layout, Python ≥ 3.13 (dev on 3.14) |
 
 Open:
-1. Which two local ASR models (checked on Apple Silicon for speed and quality).
-2. Which public VAD, audio-tagging and language-ID models (license, laptop speed).
-3. Default thresholds for "acceptable side effects".
-4. Whether slice search also uses embeddings (clusters of similar audio) in Stage 1, or only interpretable features.
+1. Final ASR picks (default and disagreement reference) from the full grid on a GPU, with Voxtral via vLLM; runtime defaults (faster-whisper's looping under music) as an experiment there.
+2. Default thresholds for "acceptable side effects".
+3. Post-ASR components: whether a forced aligner is needed for timestamps, which diarization, which formatting / ITN (section 10.4).
+4. A noise signal: the taggers are weak on noise; SNR estimate or a follow-up on the tagger.
+5. Words lost at a chunk seam: WER does not show them; the benchmark needs its own check.
+6. A stereo file as one record with per-channel truth, for pipelines that send stereo whole.
+7. Canary on long audio in the NeMo sidecar.
