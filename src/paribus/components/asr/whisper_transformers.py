@@ -35,7 +35,13 @@ from paribus.components.asr import (
     register_asr,
     transcribe_channels,
 )
-from paribus.components.asr.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.components.asr.signals import register_signals
+from paribus.components.asr.whisper_common import (
+    LANGUAGE_PROBABILITY,
+    WHISPER_LANGUAGES,
+    iso_code,
+    whisper_code,
+)
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript
 
@@ -407,3 +413,4 @@ def _end(value: Any) -> float | None:
 
 
 register_asr("whisper-transformers", WhisperTransformersConfig, load_whisper_transformers)
+register_signals("whisper-transformers", [LANGUAGE_PROBABILITY])

@@ -24,7 +24,14 @@ from paribus.components.asr import (
     register_asr,
     transcribe_channels,
 )
-from paribus.components.asr.whisper_common import WHISPER_LANGUAGES, iso_code, whisper_code
+from paribus.components.asr.signals import SignalSpec, register_signals
+from paribus.components.asr.whisper_common import (
+    LANGUAGE_PROBABILITY,
+    WHISPER_LANGUAGES,
+    WHISPER_SEGMENT_SIGNALS,
+    iso_code,
+    whisper_code,
+)
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript, Word
 
@@ -249,3 +256,17 @@ def load_faster_whisper(config: FasterWhisperConfig) -> FasterWhisperAsr:
 
 
 register_asr("faster-whisper", FasterWhisperConfig, load_faster_whisper)
+register_signals(
+    "faster-whisper",
+    [
+        LANGUAGE_PROBABILITY,
+        *WHISPER_SEGMENT_SIGNALS,
+        SignalSpec(
+            name="probability",
+            level="word",
+            scale="probability",
+            higher_is="better",
+            means="probability of the word's tokens (word_timestamps on)",
+        ),
+    ],
+)
