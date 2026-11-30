@@ -1,7 +1,8 @@
 """PostToolUse hook for Edit and Write: formats and lints every Python file Claude touches.
 
 Claude Code sends the tool call as JSON on stdin. For a `.py` file the hook runs
-`ruff format`, then `ruff check --fix`, through the project's venv. What ruff cannot fix
+`ruff check --fix`, `ruff format` and `ruff check` again, through the project's venv.
+What ruff cannot fix
 goes to stderr with exit code 2, which Claude Code shows to the model so it fixes the file
 in the next step. Other files, and clean ones, exit 0 silently.
 
@@ -43,7 +44,12 @@ def _ruff(*args: str) -> list[str]:
 
 
 def lint(path: Path, run: Runner = _run) -> str | None:
-    """Format a Python file in place, apply ruff's safe fixes, and report what is left.
+    """Apply ruff's safe fixes to a Python file, format it, and report what is left.
+
+    Three passes: fixes first, because a fix can leave formatting behind (removing an
+    unused import leaves a blank line); then format, which also settles what only the
+    formatter fixes (two statements on one line); then a final check, whose leftovers
+    are the report. A file ruff cannot parse is reported by the format pass.
 
     Args:
         path: The file Claude just edited or wrote.
@@ -54,7 +60,8 @@ def lint(path: Path, run: Runner = _run) -> str | None:
     """
     if path.suffix != ".py" or not path.is_file():
         return None
-    for command in (_ruff("format", str(path)), _ruff("check", "--fix", str(path))):
+    run(_ruff("check", "--fix", "--exit-zero", str(path)))
+    for command in (_ruff("format", str(path)), _ruff("check", str(path))):
         result = run(command)
         if result.returncode != 0:
             return (result.stdout + result.stderr).strip()

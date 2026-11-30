@@ -55,13 +55,14 @@ class FakeRuff:
         return subprocess.CompletedProcess(args, int(failed), "E501 line too long" * failed, "")
 
 
-def test_clean_file_runs_format_then_check(tmp_path: Path) -> None:
-    """A clean Python file is formatted, then checked, and nothing is reported."""
+def test_clean_file_runs_fix_format_check(tmp_path: Path) -> None:
+    """A clean Python file is fixed, formatted and checked, and nothing is reported."""
     path = tmp_path / "a.py"
     path.write_text("x = 1\n")
     ruff = FakeRuff()
     assert hook.lint(path, ruff) is None
-    assert [call[4] for call in ruff.calls] == ["format", "check"]
+    assert [call[4] for call in ruff.calls] == ["check", "format", "check"]
+    assert "--exit-zero" in ruff.calls[0]
 
 
 def test_leftover_problems_are_reported(tmp_path: Path) -> None:
@@ -71,13 +72,13 @@ def test_leftover_problems_are_reported(tmp_path: Path) -> None:
     assert hook.lint(path, FakeRuff(fail_on="check")) == "E501 line too long"
 
 
-def test_format_failure_stops_before_check(tmp_path: Path) -> None:
-    """A file ruff cannot format (a syntax error) is reported without a check run."""
+def test_format_failure_stops_before_final_check(tmp_path: Path) -> None:
+    """A file ruff cannot parse is reported by the format pass, without a final check."""
     path = tmp_path / "a.py"
     path.write_text("def (:\n")
     ruff = FakeRuff(fail_on="format")
     assert hook.lint(path, ruff) is not None
-    assert len(ruff.calls) == 1
+    assert len(ruff.calls) == 2
 
 
 @pytest.mark.parametrize("name", ["notes.md", "missing.py"])
