@@ -92,3 +92,43 @@ class VaultProvider:
 
 register_secret_provider("vault", VaultProvider())
 ```
+
+## Feature cache
+
+A component's answer for one audio file (VAD spans, tags, language scores) is kept in
+`<cache_dir>/features.sqlite`, so a re-run does not decode the audio or run the model
+again. An answer is reused only for the same audio bytes, the same channel selection and
+the same component fingerprint: its kind, every setting except the report `name`, and the
+versions of the code behind it. A changed threshold, model revision or library upgrade
+recomputes; a renamed or copied file does not.
+
+```python
+from pydantic import TypeAdapter
+
+from paribus.engine.audio import load_audio
+from paribus.engine.features.vad import SileroConfig, build_vad
+from paribus.engine.types import SampleRecord
+from paribus.settings.app import load_settings
+from paribus.store.feature_cache import (
+    CacheKey,
+    FeatureCache,
+    Fingerprint,
+    cached,
+    package_versions,
+)
+
+SPANS = TypeAdapter(list[list[tuple[float, float]]])
+config = SileroConfig(threshold=0.7)
+vad = build_vad(config.model_dump())
+versions = {"feature": "1", **package_versions("silero-vad", "onnxruntime")}
+fingerprint = Fingerprint.of("vad", config, versions)
+
+record = SampleRecord(id="call-17", audio="calls/call-17.wav")
+with FeatureCache.open(load_settings()) as cache:
+    key = CacheKey.for_record(record, fingerprint)
+    spans = cached(cache, key, SPANS, lambda: vad.speech(load_audio(record)))
+```
+
+The cache is only a cache: deleting the file costs recomputation and nothing else. To see
+what is in it, open it with `sqlite3`; the `fingerprints` table shows the settings and
+versions behind every digest.
