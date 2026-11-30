@@ -1,0 +1,2 @@
+# Continuous integration: replay only, no keys, no network.
+# Overrides config/base.yaml when PARIBUS_ENV=ci; empty means nothing differs yet.
