@@ -222,6 +222,7 @@ def run_clip(set_name: str, record: SampleRecord, run: _Run, out: Any) -> None:
             run.judged.append(Judged(set_name, label, how, mode, result, audio.duration, elapsed))
         line = _clip_line(record, label, channels, run.judged[-1], clip.window_s)
         out.write(json.dumps(line) + "\n")
+        out.flush()  # so a long run\'s progress shows in the file as it goes
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:

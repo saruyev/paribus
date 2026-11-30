@@ -143,6 +143,7 @@ def run_clip(set_name: str, record: SampleRecord, run: _Run, out: Any) -> None:
         score = score_clip(clip.truth, union(channels), elapsed, run.scoring)
         run.scores.append((clip, label, score))
         out.write(json.dumps(_clip_line(clip, label, channels, score)) + "\n")
+        out.flush()  # so a long run\'s progress shows in the file as it goes
 
 
 def summary_rows(run: _Run) -> list[dict[str, Any]]:

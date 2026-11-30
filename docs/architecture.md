@@ -235,6 +235,7 @@ class ASRAdapter(Protocol):
 - **User pipeline adapter**: a Python callable `transcribe(audio, params) -> Transcript`, so the user's real pipeline (with its own preprocessing) can be the system under test.
 - **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter.
 - Model-specific signals are declared by the adapter profile and become `asr_model` features.
+- **The runtime is a variable, not a fixed choice.** The same weights behave differently in faster-whisper, transformers, whisper.cpp or a user's own engine (chunking, decoding defaults, quantization), so each model + runtime pair is its own adapter, compared like models, and every run records the runtime and every setting it applied. A runtime is measured as the user builds and runs it: no wrapper of ours that changes its build, version or defaults. Engines outside Python run in their own process behind the [sidecar protocol](sidecar-protocol.md).
 
 ---
 

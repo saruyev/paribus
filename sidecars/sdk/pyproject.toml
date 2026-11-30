@@ -1,0 +1,11 @@
+[project]
+name = "paribus-sidecar"
+version = "0.1.0"
+description = "Write an ASR sidecar for paribus in Python: frames, the request loop, a clean stdout."
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14"]
+build-backend = "uv_build"

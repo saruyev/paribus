@@ -9,6 +9,7 @@ dependencies = [
     "anthropic>=2.14.0",
     "av>=19.0.2",
     "fastmcp>=4.2",
+    "httpx>=0.28",
     "langgraph>=1.2.24",
     "langgraph-checkpoint-sqlite>=3.1.3",
     "numpy>=2.5.5",
@@ -51,6 +52,18 @@ lid = [
     "speechbrain>=1.1",
     # speechbrain needs torch and torchaudio; their builds are chosen by the extras below.
 ]
+# ASR runtimes, one extra each: the framework is part of what a grid compares.
+faster-whisper = [
+    "faster-whisper>=1.2",
+]
+whisper-transformers = [
+    "transformers>=5.24",
+    # torch is needed too; its build is chosen by the extras below.
+]
+transformers-asr = [
+    "transformers>=5.24",
+    # torch is needed too; its build is chosen by the extras below.
+]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
 # A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
@@ -81,18 +94,21 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "PLR0913"]  # PLR0913: at most 5 arguments
 
+[tool.ruff.lint.isort]
+known-first-party = ["paribus_sidecar", "nemo_sidecar"]  # in sidecars/
+
 [tool.ruff.lint.per-file-ignores]
 "src/paribus/engine/features/vendor/**" = ["PLR0913"]  # the author's signatures, kept as they are
 
 [tool.mypy]
 python_version = "3.13"
 strict = true
-mypy_path = "src:."
-packages = ["paribus", "testsets", "bench"]
+mypy_path = "src:.:sidecars/sdk/src:sidecars/nemo/src"
+packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2", "nemo", "nemo.*", "omegaconf"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
@@ -102,8 +118,9 @@ disallow_any_generics = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The repository root, so tests can import `testsets` and `bench`, which live outside src/.
-pythonpath = ["."]
+# The repository root, so tests can import `testsets` and `bench`, which live outside src/,
+# and the sidecars, which are their own packages.
+pythonpath = [".", "sidecars/sdk/src", "sidecars/nemo/src"]
 addopts = "--import-mode=importlib"
 markers = ["integration: needs more than unit scope"]
 filterwarnings = [

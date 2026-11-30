@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid bench-asr whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -18,6 +18,24 @@ test:
 test-integration:
 	uv run pytest tests/integration
 
+# The whisper.cpp sidecar, built from your checkout with your flags, e.g.
+# `make whisper-sidecar WHISPER_CPP_DIR=~/src/whisper.cpp CMAKE_ARGS="-DGGML_CUDA=ON"`.
+WHISPER_CPP_DIR ?=
+CMAKE_ARGS ?=
+SIDECAR_BUILD ?= build/whisper-sidecar
+
+whisper-sidecar:
+	cmake -S native/whisper_shim -B $(SIDECAR_BUILD) -DWHISPER_CPP_DIR=$(WHISPER_CPP_DIR) \
+		-DCMAKE_BUILD_TYPE=Release $(CMAKE_ARGS)
+	cmake --build $(SIDECAR_BUILD) --config Release
+
+# Does a sidecar speak the protocol? e.g.
+# `make sidecar-check SIDECAR="build/whisper-sidecar/ws-sidecar --model ggml-tiny.bin"`.
+SIDECAR ?=
+
+sidecar-check:
+	uv run python -m bench.sidecar_check -- $(SIDECAR)
+
 # Built test sets and benchmark results live outside the repo; override on the command line,
 # e.g. `make testsets FORCE=1` to rebuild, or `make bench-vad GRID=my-grid.yaml`.
 DATA ?= $(HOME)/.cache/paribus
@@ -27,6 +45,8 @@ GRID ?= bench/grids/vad-t0.yaml
 TAGGER_GRID ?= bench/grids/tagger-t0.yaml
 LID_SETS ?= t0-lid
 LID_GRID ?= bench/grids/lid-t0.yaml
+ASR_SETS ?= t0-lid t0-components t0-long
+ASR_GRID ?= bench/grids/asr-t0.yaml
 FORCE ?=
 
 testsets:
@@ -45,6 +65,10 @@ bench-tagger:
 bench-lid:
 	uv run python -m bench.lid $(foreach set,$(LID_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
 		--grid $(LID_GRID) --out $(DATA)/bench/$(basename $(notdir $(LID_GRID)))
+
+bench-asr:
+	uv run python -m bench.asr $(foreach set,$(ASR_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
+		--grid $(ASR_GRID) --out $(DATA)/bench/$(basename $(notdir $(ASR_GRID)))
 
 demo:
 	uv run paribus demo

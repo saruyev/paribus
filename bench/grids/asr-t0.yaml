@@ -1,0 +1,39 @@
+# T0 ASR benchmark: Whisper in each runtime, and where its language comes from.
+# Run: make bench-asr, or python -m bench.asr --grid bench/grids/asr-t0.yaml ...
+#
+# Each entry is one model in one runtime with one set of settings. To compare runtimes,
+# keep the weights and settings and change the type; to compare settings, list the same
+# type twice with different names. Speed is only the speed of the machine it runs on.
+
+modes: [auto, forced-lid, hybrid, oracle]
+
+# The languages forced-lid and hybrid use: ECAPA's answers from `make bench-lid`, judged
+# the way the LID bench picked (5 s windows, log_mean, the seven expected languages).
+lid:
+  clips: ~/.cache/paribus/bench/lid-t0/clips.jsonl
+  lid: ecapa-5s
+  pool: log_mean
+  allowed: [en, es, pt, de, fr, zh, ja]
+  threshold: 0.5
+hybrid: {threshold: 0.5}  # below this language_probability, ECAPA's language wins
+
+# Five clips per set, condition and language: every stratum, a few hours on a laptop.
+# Remove it to run every clip.
+sample: {n: 5, seed: 0}
+
+models:
+  # faster-whisper (CTranslate2), its own defaults: beam 5, temperature fallback.
+  - {type: faster-whisper, name: fw-turbo, model: large-v3-turbo, compute_type: int8}
+  - {type: faster-whisper, name: fw-turbo-greedy, model: large-v3-turbo, compute_type: int8, beam_size: 1}
+  - {type: faster-whisper, name: fw-large-v3, model: large-v3, compute_type: int8}
+  - {type: faster-whisper, name: fw-small, model: small, compute_type: int8}
+  # transformers: the same turbo weights, greedy, read two ways.
+  - {type: whisper-transformers, name: hf-turbo-seq, long_form: sequential}
+  - {type: whisper-transformers, name: hf-turbo-chunked, long_form: chunked}
+  # whisper.cpp through its sidecar, built from your checkout (native/whisper_shim);
+  # uncomment once `make whisper-sidecar` has built it and the ggml file is downloaded.
+  # - type: sidecar
+  #   name: wcpp-turbo
+  #   command: [build/whisper-sidecar/ws-sidecar, --model, ~/models/ggml-large-v3-turbo.bin]
+  #   language_codes: {jv: jw}
+  #   options: {n_threads: 1, no_context: false}
