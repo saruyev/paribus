@@ -132,3 +132,78 @@ with FeatureCache.open(load_settings()) as cache:
 The cache is only a cache: deleting the file costs recomputation and nothing else. To see
 what is in it, open it with `sqlite3`; the `fingerprints` table shows the settings and
 versions behind every digest.
+
+## Samples and held-out splits
+
+Real traffic is not one population: customers, regions, codecs and how much speech a clip
+has all change the numbers, and a random sample hides the strata where an estimate is
+badly wrong. paribus therefore draws per stratum, and always by whole groups: all records
+cut from one recording (one `group_id`) land on the same side, so nothing a fix is tested
+on was seen while looking for the slice. Nothing inside a record is cut.
+
+A stratum is a record's label on a few axes. `meta` takes a category from the record's
+metadata; `bins` cuts a number, from metadata or from computed features, at fixed edges.
+A record without a value gets the label `(missing)`, a stratum of its own.
+
+```python
+from pathlib import Path
+
+from paribus.engine.data import ManifestConfig, ManifestSource
+from paribus.engine.sampling import SamplePlan, SplitPlan, sample, split
+
+source = ManifestSource(ManifestConfig(path=Path("traffic.jsonl"), license="private"))
+records = list(source.records())
+features = {"rec-17": {"speech_ratio": 0.04}}  # computed features by record id, if any
+
+strata = [
+    {"type": "meta", "key": "customer"},
+    {"type": "bins", "key": "speech_ratio", "edges": [0.1, 0.5]},
+]
+halves = split(records, SplitPlan(strata=strata, holdout=0.5, seed=7), features)
+for stratum in halves.strata:
+    print(stratum.labels, stratum.groups, stratum.holdout_groups, "SMALL" if stratum.small else "")
+
+explore_ids = set(halves.explore)
+explore = [record for record in records if record.id in explore_ids]
+to_label = sample(explore, SamplePlan(strata=strata, per_stratum=20, seed=7), features)
+```
+
+- `split` cuts each stratum's groups by the `holdout` share, keeping at least one group on
+  each side; a stratum with a single group stays in `explore`.
+- `sample` takes `per_stratum` groups from every stratum (a smaller stratum whole), so a
+  rare stratum is not drowned by a big one; each stratum reports a `weight` (groups it has
+  per group drawn) to weight an estimate back to the traffic.
+- Strata with fewer groups than `min_groups` (default 30) are flagged `small`: report them,
+  but do not act on them alone.
+- The draw depends only on the seed and the group ids: the same seed draws the same groups
+  in any input order, and new data moves only a few old groups across a split.
+- Results are pydantic models, plan included, so `halves.model_dump_json()` stores a split
+  that can be drawn again.
+
+Your own axis type is a plugin, like every other component:
+
+```python
+from collections.abc import Mapping
+from typing import Literal
+
+from paribus.engine.strata import StratifierConfig, register_stratifier
+from paribus.engine.types import MetaValue, SampleRecord
+
+
+class HourConfig(StratifierConfig):
+    type: Literal["hour-of-day"] = "hour-of-day"
+
+
+class HourOfDay:
+    name = "hour"
+
+    def __init__(self, config: HourConfig) -> None:
+        self.config = config
+
+    def label(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> str:
+        started = record.meta.get("started_at")  # e.g. "2026-11-30T21:15:04Z"
+        return "(missing)" if started is None else "night" if str(started)[11:13] < "07" else "day"
+
+
+register_stratifier("hour-of-day", HourConfig, HourOfDay)
+```

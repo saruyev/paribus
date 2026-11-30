@@ -401,7 +401,7 @@ Measured:
 paribus/
   src/paribus/
     agent/        graph.py  state.py  guards.py  prompts/
-    engine/       audio.py  data.py  hf.py  registry.py  types.py
+    engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
                   features/  (VAD, tagger, LID, ASR runtimes, their scoring)
                   signals.py  slices.py  impact.py  experiments.py  verifier.py
     adapters/     asr/  (the full pipeline adapter on top of features/asr.py; empty today)
@@ -433,7 +433,7 @@ No fixed timebox: usefulness on real data comes before dates. The task list and 
 
 - [x] Data loading from a folder, a manifest or a Hugging Face dataset.
 - [x] Components chosen on benchmarks: VAD, audio tagger, LID, ASR candidates (T0).
-- [ ] Sampling per stratum and held-out splits.
+- [x] Sampling per stratum and held-out splits.
 - [ ] Feature packs `audio`, `asr_output`, `asr_model`, cached by content hash, running on a laptop.
 - [ ] Signal ladder rungs 1-3, including cross-model disagreement and the labelling CLI.
 - [ ] Slice search with statistics and impact (traffic, symptom share, cost).
