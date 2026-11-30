@@ -264,7 +264,7 @@ class SessionState(TypedDict):
 
 ## 10. ASR adapters
 
-paribus ships no ASR model. A model is an `Asr` (`engine/features/asr.py`):
+paribus ships no ASR model. A model is an `Asr` (`components/asr/`):
 
 ```python
 class Asr(Protocol):
@@ -402,9 +402,10 @@ paribus/
   src/paribus/
     agent/        graph.py  state.py  guards.py  prompts/
     engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
-                  features/  (VAD, tagger, LID, ASR runtimes, their scoring)
+                  features/  (feature packs; empty today)
                   signals.py  slices.py  impact.py  experiments.py  verifier.py
-    adapters/     asr/  (the full pipeline adapter on top of features/asr.py; empty today)
+    components/   vad/  tagger/  lid/  asr/  (each: protocol and registry in __init__.py,
+                  the built-in runtimes, scoring.py for its benchmark)
     fixes/        filters.py  preprocess.py  routing.py
     tools/        mcp_server.py
     llm/          protocol.py  factory.py  profiles.py  strategies/  providers/  cassettes.py
