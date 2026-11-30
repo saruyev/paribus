@@ -19,8 +19,10 @@ section you touch before changing code. Rules below either point there or are no
 
 ## Code style
 
-- **Docstrings on every module, class, method and function** (Google style), so the code
-  answers its own questions.
+- **Docstrings on every module, package, class, method and function**, tests and private
+  helpers included (Google style), so the code answers its own questions. Ruff `D` (pydocstyle,
+  google convention; only `vendor/` is exempt) checks the form on public code; it skips `_private`
+  and nested functions, so those are on you, and the meaning is checked in review.
 - **At most 5 arguments** per function (ruff `PLR0913`; only `vendor/` is exempt). Parameters
   that travel together go into a small dataclass; reuse existing types (`Clip`, `AudioData`, ...)
   instead of repeating their fields.
