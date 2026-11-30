@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from paribus.engine.sampling import SplitPlan, holdout_count, split
+from paribus.engine.sampling import SamplePlan, SplitPlan, holdout_count, sample, split
 from paribus.engine.types import MetaValue, SampleRecord
 
 
@@ -130,3 +130,62 @@ def test_split_round_trips_through_json() -> None:
     result = split(_recordings("a", 6), _BY_CUSTOMER)
 
     assert type(result).model_validate_json(result.model_dump_json()) == result
+
+
+_SAMPLE_BY_CUSTOMER = SamplePlan(
+    strata=[{"type": "meta", "key": "customer"}], per_stratum=5, min_groups=5
+)
+
+
+def test_sample_draws_the_same_number_from_every_stratum() -> None:
+    """A rare stratum gets as many groups as a big one; a smaller one is taken whole."""
+    result = sample(
+        _recordings("big", 100) + _recordings("mid", 10) + _recordings("tiny", 3),
+        _SAMPLE_BY_CUSTOMER,
+    )
+
+    by_label = {report.labels["customer"]: report for report in result.strata}
+    assert [by_label[name].sampled_groups for name in ("big", "mid", "tiny")] == [5, 5, 3]
+    assert [by_label[name].weight for name in ("big", "mid", "tiny")] == [20.0, 2.0, 1.0]
+    assert [by_label[name].small for name in ("big", "mid", "tiny")] == [False, False, True]
+    assert len(result.records) == 13
+
+
+def test_sample_takes_whole_groups() -> None:
+    """Every record of a drawn group is in the sample, and records are counted."""
+    result = sample(_recordings("a", 20, chunks=3), _SAMPLE_BY_CUSTOMER)
+
+    assert len(result.records) == 15
+    assert result.strata[0].sampled_records == 15
+    drawn = {record_id.rsplit("-", 1)[0] for record_id in result.records}
+    assert len(drawn) == 5
+
+
+def test_sample_is_independent_of_a_split_with_the_same_seed() -> None:
+    """A sample is not just the split's holdout: draws of different kinds use their own order."""
+    records = _recordings("a", 200)
+    held = set(split(records, _BY_CUSTOMER).holdout)
+
+    drawn = set(
+        sample(records, _SAMPLE_BY_CUSTOMER.model_copy(update={"per_stratum": 100})).records
+    )
+
+    assert drawn != held
+
+
+def test_sample_is_deterministic_and_round_trips_through_json() -> None:
+    """The same seed draws the same groups; the result is stored as JSON unchanged."""
+    records = _recordings("a", 30)
+
+    first = sample(records, _SAMPLE_BY_CUSTOMER)
+
+    assert set(sample(list(reversed(records)), _SAMPLE_BY_CUSTOMER).records) == set(first.records)
+    assert type(first).model_validate_json(first.model_dump_json()) == first
+
+
+def test_sample_plan_needs_a_positive_size() -> None:
+    """`per_stratum` is required and at least one."""
+    with pytest.raises(ValidationError, match="per_stratum"):
+        SamplePlan()  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="per_stratum"):
+        SamplePlan(per_stratum=0)
