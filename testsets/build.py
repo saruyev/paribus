@@ -8,8 +8,9 @@ license). It is built in a temporary folder next to the target and moved into pl
 the end, so an interrupted build never leaves a half-written set behind.
 
 Every clip has its own random generator seeded from (recipe seed, condition, clip
-number), so a rebuild gives byte-identical files and adding a condition changes no
-existing clip.
+number), so a rebuild gives byte-identical files. In a `paired` recipe adding a condition
+changes no existing clip; in a `population` one it re-deals the phrases
+(`testsets.population`).
 """
 
 import argparse
@@ -31,6 +32,7 @@ from paribus.engine.data import build_source
 from paribus.engine.types import MetaValue, SampleRecord
 from testsets import ops
 from testsets.ops import Clip, Samples, Span
+from testsets.population import allocate, rank
 from testsets.recipe import (
     Background,
     Concat,
@@ -226,6 +228,7 @@ class _Made:
     reference: str | None
     copy: Path | None = None
     part: int | None = None  # the piece's number, in a condition that splits
+    duplicate_of: str | None = None  # the original clip's id, for a duplicate
 
 
 def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
@@ -250,17 +253,22 @@ def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
         for name, insert in recipe.inserts.items()
     }
     run = _Build(recipe, pools, inserts)
-    records = [
-        record
-        for condition in recipe.conditions
-        for made in run.clips(condition, phrases)
-        for record in _write_clip(partial, made)
-    ]
+    dealt = _phrases_by_condition(recipe, phrases)
+    made = [clip for c in recipe.conditions for clip in run.clips(c, dealt.get(c.name, []))]
+    made += run.duplicates(made)
+    records = [record for clip in made for record in _write_clip(partial, clip)]
     _write_manifest(partial / "manifest.jsonl", records)
-    _write_sources(partial / "sources.json", run)
+    _write_sources(partial / "sources.json", run, records)
     shutil.rmtree(target, ignore_errors=True)
     partial.rename(target)
     return target / "manifest.jsonl"
+
+
+def _phrases_by_condition(recipe: Recipe, phrases: list[Phrase]) -> dict[str, list[Phrase]]:
+    """The phrases each speech condition corrupts: all of them, or its deal in a population."""
+    if recipe.design == "population":
+        return allocate(phrases, recipe.conditions, recipe.seed)
+    return {c.name: phrases for c in recipe.conditions if c.speech == "all"}
 
 
 def _load_phrases(recipe: Recipe) -> list[Phrase]:
@@ -691,6 +699,47 @@ class _Build:
                 )
         return made
 
+    def duplicates(self, made: list[_Made]) -> list[_Made]:
+        """Copy `duplicates.share` of the whole speech clips, each run through its ops.
+
+        Only whole clips with speech are copied (no pieces of a split, no clips made from
+        nothing), chosen by a seeded hash of their id, so the choice does not depend on
+        the order conditions are built in. A copy without ops reuses the original's
+        bytes; with ops, it gets its own generator and its draws go to `duplicate_*`.
+        """
+        if self.recipe.duplicates is None:
+            return []
+        dup = self.recipe.duplicates
+        whole = [m for m in made if m.phrase is not None and m.part is None]
+        seed = self.recipe.seed
+        whole.sort(key=lambda m: rank("duplicate", seed, _clip_id(m)))
+        salt = zlib.crc32(b"duplicates")
+        copies = []
+        for number, original in enumerate(whole[: round(dup.share * len(whole))]):
+            ctx = _Context(
+                np.random.default_rng([seed, salt, number]),
+                {},
+                original.clip.sample_rate,
+                self.pools,
+                self.inserts,
+                original.reference,
+            )
+            clip = original.clip
+            for op in dup.ops:
+                clip = op.apply(clip, ctx)
+            drawn = {f"duplicate_{key}": value for key, value in ctx.meta.items()}
+            copies.append(
+                replace(
+                    original,
+                    clip=clip,
+                    meta={**original.meta, **drawn},
+                    reference=ctx.reference,
+                    copy=None if dup.ops else original.copy,
+                    duplicate_of=_clip_id(original),
+                )
+            )
+        return copies
+
     def run(
         self, condition: Condition, clip: Clip | None, ctx: _Context
     ) -> list[tuple[Clip, _Context]]:
@@ -713,6 +762,12 @@ class _Build:
         return pieces
 
 
+def _clip_id(made: _Made) -> str:
+    """The id a whole clip is written under: `<condition>/<phrase key or number>`."""
+    name = made.phrase.key if made.phrase is not None else f"{made.number:04d}"
+    return f"{made.condition.name}/{name}"
+
+
 def _write_clip(root: Path, made: _Made) -> list[SampleRecord]:
     """Write one clip as 16-bit wav and return its records, with the audio path relative.
 
@@ -724,6 +779,9 @@ def _write_clip(root: Path, made: _Made) -> list[SampleRecord]:
     phrase, meta = made.phrase, made.meta
     name = phrase.key if phrase is not None else f"{made.number:04d}"
     group_id = offset = None
+    if made.duplicate_of is not None:  # a copy: `<clip>+dup`, beside its original
+        name = f"{name}+dup"
+        meta = {**meta, "duplicate_of": made.duplicate_of}
     if made.part is not None:  # a piece: `<clip>/<part>`, grouped under the whole clip
         group_id, offset = f"{made.condition.name}/{name}", round(made.clip.offset, 4)
         name = f"{name}/{made.part:03d}"
@@ -822,8 +880,12 @@ def _write_manifest(path: Path, records: list[SampleRecord]) -> None:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def _write_sources(path: Path, run: _Build) -> None:
-    """Write every input with its full config (dataset, revision) and license."""
+def _write_sources(path: Path, run: _Build, records: list[SampleRecord]) -> None:
+    """Write every input with its full config (dataset, revision) and license.
+
+    It also counts the records of each condition, which in a population is the share
+    of the input each slice really got.
+    """
     recipe = run.recipe
     inputs: list[dict[str, Any]] = [
         {"role": "speech", "source": speech.source, "take": speech.take} for speech in recipe.speech
@@ -852,7 +914,10 @@ def _write_sources(path: Path, run: _Build) -> None:
         "recipe": recipe.name,
         "seed": recipe.seed,
         "plugins": recipe.plugins,
+        "design": recipe.design,
         "inputs": inputs,
+        "records_per_condition": dict(Counter(str(r.meta["condition"]) for r in records)),
+        "duplicate_records": sum("duplicate_of" in r.meta for r in records),
     }
     path.write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")
 

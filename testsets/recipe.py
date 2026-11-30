@@ -9,6 +9,7 @@ Settings that vary from clip to clip are a `Range`: a number for a fixed value, 
 """
 
 import importlib
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -578,13 +579,18 @@ def _unwrap_op(value: Any) -> Operation:
 
 
 class Condition(_Model):
-    """One way of corrupting the phrases; every condition gets the same phrases.
+    """One way of corrupting the phrases.
+
+    In a `paired` recipe every condition gets the same phrases; in a `population` recipe
+    each phrase goes to exactly one condition, `share` of them to this one.
 
     Attributes:
         name: Becomes `meta.condition` and the audio subfolder; letters, digits, `_`, `-`.
-        speech: `all` corrupts every source phrase; `none` makes clips without speech,
-            which must then start with `generate`.
+        speech: `all` corrupts the source phrases it gets; `none` makes clips without
+            speech, which must then start with `generate`.
         count: Number of clips for a `none` condition.
+        share: In a `population` recipe, the fraction of all phrases that get this
+            condition; set on every speech condition, and only there.
         languages: Only phrases in these languages get this condition (English inserted
             into English speech is no switch); all phrases when not set.
         ops: Operations applied in order.
@@ -593,6 +599,7 @@ class Condition(_Model):
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     speech: Literal["all", "none"] = "all"
     count: int | None = Field(default=None, ge=1)
+    share: float | None = Field(default=None, gt=0, le=1)
     languages: list[str] | None = Field(default=None, min_length=1)
     ops: list[Operation] = Field(default_factory=list)
 
@@ -618,6 +625,35 @@ class Condition(_Model):
             raise ValueError("generate and count are only for speech: none")
         if self.speech == "none" and self.languages is not None:
             raise ValueError("languages picks phrases, so it needs speech: all")
+        if self.speech == "none" and self.share is not None:
+            raise ValueError("share divides phrases, so it needs speech: all; use count")
+        return self
+
+
+class Duplicates(_Model):
+    """Copies of clips already in the set, as when a pipeline gets the same input twice.
+
+    Attributes:
+        share: Fraction of the speech clips, all conditions together, sent a second time.
+        ops: Operations on the copy. None gives a byte-identical file; `gain` or `codec`
+            give a near-duplicate, re-encoded on the way. What they draw is written to
+            the copy's `meta` with a `duplicate_` prefix, apart from the original's.
+    """
+
+    share: float = Field(gt=0, le=1)
+    ops: list[Operation] = Field(default_factory=list)
+
+    @field_validator("ops", mode="before")
+    @classmethod
+    def _ops(cls, value: Any) -> Any:
+        """Accept operations in their one-key YAML form."""
+        return [_unwrap_op(item) for item in value] if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def _one_clip_in_one_clip_out(self) -> Self:
+        """A copy is one clip of the original: nothing made from nothing, no pieces."""
+        if any(op.starts_clip or op.splits for op in self.ops):
+            raise ValueError("duplicates take operations that change a clip, not make or split")
         return self
 
 
@@ -627,6 +663,10 @@ class Recipe(_Model):
     Attributes:
         name: Name of the test set; becomes the output folder.
         seed: Seed of every random choice, so a recipe always builds the same clips.
+        design: `paired` gives every speech condition the same phrases, so a difference
+            between conditions comes from the condition (component benches);
+            `population` gives each phrase to exactly one condition in known shares,
+            like real traffic where a slice is part of the input (slice recovery).
         sample_rate: `native` keeps every file at its own rate, so only a `resample`
             operation changes it; a number resamples every phrase and background to it
             when they are loaded.
@@ -636,6 +676,8 @@ class Recipe(_Model):
         backgrounds: Background pools by name, referred to by `mix`, `pad` and `generate`.
         inserts: Pools of phrases in other languages by name, referred to by `insert`.
         conditions: The corruptions; names must be unique.
+        duplicates: Copies of some speech clips, each with `meta.duplicate_of`; none
+            when not set.
         plugins: Python modules with your own operations, imported by `load_recipe`
             before the conditions are read. Kept here so `sources.json` says which
             code a set was built with.
@@ -643,6 +685,7 @@ class Recipe(_Model):
 
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     seed: int
+    design: Literal["paired", "population"] = "paired"
     plugins: list[Annotated[str, Field(pattern=_MODULE)]] = Field(default_factory=list)
     sample_rate: Annotated[int, Field(gt=0)] | Literal["native"] = "native"
     channels: Literal["keep", "mono"] = "keep"
@@ -650,6 +693,7 @@ class Recipe(_Model):
     backgrounds: dict[str, Background] = Field(default_factory=dict)
     inserts: dict[str, InsertPool] = Field(default_factory=dict)
     conditions: list[Condition] = Field(min_length=1)
+    duplicates: Duplicates | None = None
 
     @field_validator("backgrounds")
     @classmethod
@@ -662,23 +706,40 @@ class Recipe(_Model):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        """Check that condition names are unique and every pool an operation uses exists."""
+        """Check that condition names are unique and every pool an operation uses exists.
+
+        That includes the operations of `duplicates`.
+        """
         names = [condition.name for condition in self.conditions]
         duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
             raise ValueError(f"condition names repeat: {', '.join(duplicates)}")
-        for condition in self.conditions:
-            for op in condition.ops:
+        users = [(f"condition {c.name!r}", c.ops) for c in self.conditions]
+        if self.duplicates is not None:
+            users.append(("duplicates", self.duplicates.ops))
+        for user, operations in users:
+            for op in operations:
                 for background in op.backgrounds():
                     if background not in self.backgrounds:
-                        raise ValueError(
-                            f"condition {condition.name!r} uses unknown background {background!r}"
-                        )
+                        raise ValueError(f"{user} uses unknown background {background!r}")
                 for pool in op.inserts():
                     if pool not in self.inserts:
-                        raise ValueError(
-                            f"condition {condition.name!r} uses unknown insert pool {pool!r}"
-                        )
+                        raise ValueError(f"{user} uses unknown insert pool {pool!r}")
+        return self
+
+    @model_validator(mode="after")
+    def _shares_fit_design(self) -> Self:
+        """Shares belong to a population, all of its speech conditions, and add up to 1."""
+        shares = [c.share for c in self.conditions if c.speech == "all"]
+        if self.design == "paired":
+            if any(share is not None for share in shares):
+                raise ValueError("share is only for design: population")
+            return self
+        if not shares or any(share is None for share in shares):
+            raise ValueError("design: population needs a share on every speech condition")
+        total = sum(share for share in shares if share is not None)
+        if not math.isclose(total, 1.0, abs_tol=1e-9):
+            raise ValueError(f"shares of the speech conditions add up to {total:g}, not 1")
         return self
 
 

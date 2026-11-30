@@ -262,3 +262,55 @@ def test_bleed_must_stay_below_the_channel_level() -> None:
     assert Bleed(db=(-30.0, -15.0)).db == (-30.0, -15.0)
     with pytest.raises(ValueError, match="below 0"):
         Bleed(db=(-10.0, 0.0))
+
+
+def test_population_needs_a_share_on_every_speech_condition(tmp_path: Path) -> None:
+    """A population recipe with a speech condition left without a share fails at load."""
+    conditions = [{"name": "clean", "share": 1.0}, {"name": "quiet", "ops": [{"gain": -20}]}]
+
+    with pytest.raises(ValidationError, match="needs a share on every speech condition"):
+        load_recipe(_recipe(tmp_path, design="population", conditions=conditions))
+
+
+def test_population_shares_add_up_to_one(tmp_path: Path) -> None:
+    """Shares of 0.5 and 0.4 leave a tenth of the phrases nowhere, so the recipe fails."""
+    conditions = [{"name": "clean", "share": 0.5}, {"name": "quiet", "share": 0.4}]
+
+    with pytest.raises(ValidationError, match=r"add up to 0\.9, not 1"):
+        load_recipe(_recipe(tmp_path, design="population", conditions=conditions))
+
+
+def test_share_is_only_for_a_population(tmp_path: Path) -> None:
+    """A share in a paired recipe would be silently ignored, so it is an error."""
+    with pytest.raises(ValidationError, match="only for design: population"):
+        load_recipe(_recipe(tmp_path, conditions=[{"name": "clean", "share": 1.0}]))
+
+
+def test_a_condition_without_speech_takes_count_not_share(tmp_path: Path) -> None:
+    """Clips made from nothing are counted, not a share of the phrases."""
+    silence = {
+        "name": "silence",
+        "speech": "none",
+        "count": 2,
+        "share": 0.1,
+        "ops": [{"generate": {"fill": "zero", "seconds": 1}}],
+    }
+
+    with pytest.raises(ValidationError, match="share divides phrases"):
+        load_recipe(_recipe(tmp_path, design="population", conditions=[silence]))
+
+
+def test_duplicates_cannot_split_or_make_clips(tmp_path: Path) -> None:
+    """A copy is one clip of its original: `generate` or `split` in duplicates fails."""
+    duplicates = {"share": 0.1, "ops": [{"split": {"seconds": 1}}]}
+
+    with pytest.raises(ValidationError, match="not make or split"):
+        load_recipe(_recipe(tmp_path, duplicates=duplicates))
+
+
+def test_duplicates_backgrounds_must_exist(tmp_path: Path) -> None:
+    """A duplicate mixed with an unknown background fails at load, like a condition."""
+    duplicates = {"share": 0.1, "ops": [{"mix": {"background": "babble", "snr_db": 10}}]}
+
+    with pytest.raises(ValidationError, match="duplicates uses unknown background 'babble'"):
+        load_recipe(_recipe(tmp_path, duplicates=duplicates))

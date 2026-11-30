@@ -12,7 +12,7 @@ import pytest
 from paribus.engine.data import ManifestConfig, ManifestSource
 from testsets import Clip, OpContext, Operation, Range, register_op
 from testsets.build import PhrasePool, _Context, build
-from testsets.recipe import Concat, Insert, PoolPhrase, Recipe
+from testsets.recipe import Concat, Duplicates, Insert, PoolPhrase, Recipe
 
 _RATE = 16000
 
@@ -43,13 +43,18 @@ def inputs(tmp_path: Path) -> Path:
 
 
 def _recipe(
-    root: Path, *conditions: dict[str, Any], take: int = 3, sample_rate: int | str = _RATE
+    root: Path,
+    *conditions: dict[str, Any],
+    take: int = 3,
+    sample_rate: int | str = _RATE,
+    design: str = "paired",
 ) -> Recipe:
-    """A recipe over the fixture folders with the given conditions."""
+    """A recipe over the fixture folders with the given conditions and design."""
     return Recipe.model_validate(
         {
             "name": "tiny",
             "seed": 7,
+            "design": design,
             "sample_rate": sample_rate,
             "speech": [
                 {
@@ -217,6 +222,69 @@ def test_sources_json_lists_inputs_with_licenses(inputs: Path, tmp_path: Path) -
     assert music["role"] == "background:music"
     assert music["clips_in_pool_by_license"] == {"CC-BY-3.0": 2}
     assert music["clips_used"] == 3
+
+
+def test_population_gives_each_phrase_to_one_condition(inputs: Path, tmp_path: Path) -> None:
+    """In a population the three phrases split 2 + 1, and sources.json says so."""
+    conditions = ({"name": "clean", "share": 0.6}, {**_MUSIC, "share": 0.4}, _ONLY_MUSIC)
+    recipe = _recipe(inputs, *conditions, design="population")
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = _rows(manifest)
+    by_condition = {c: [r for r in rows if r["meta"]["condition"] == c] for c in ("clean", "music")}
+    assert len(by_condition["clean"]) == 2 and len(by_condition["music"]) == 1
+    sources = {r["meta"]["source_id"] for group in by_condition.values() for r in group}
+    assert len(sources) == 3
+    written = json.loads((manifest.parent / "sources.json").read_text())
+    assert written["design"] == "population"
+    assert written["records_per_condition"] == {"clean": 2, "music": 1, "only_music": 2}
+
+
+def _with_duplicates(recipe: Recipe, share: float, ops: list[Any]) -> Recipe:
+    """The same recipe with `duplicates` set to `share` and `ops`."""
+    duplicates = Duplicates.model_validate({"share": share, "ops": ops})
+    return recipe.model_copy(update={"duplicates": duplicates})
+
+
+def test_duplicates_copy_a_share_of_speech_clips_byte_for_byte(
+    inputs: Path, tmp_path: Path
+) -> None:
+    """Two of the six speech clips come again, same bytes, pointing at their original."""
+    recipe = _with_duplicates(_recipe(inputs, {"name": "clean"}, _MUSIC, _ONLY_MUSIC), 1 / 3, [])
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = {row["id"]: row for row in _rows(manifest)}
+    copies = [row for row in rows.values() if "duplicate_of" in row["meta"]]
+    assert len(copies) == 2
+    for copy in copies:
+        original = rows[copy["meta"]["duplicate_of"]]
+        assert copy["id"] == f"{original['id']}+dup"
+        assert copy["meta"]["condition"] == original["meta"]["condition"]
+        assert copy["reference"] == original["reference"]
+        root = manifest.parent
+        assert (root / copy["audio"]).read_bytes() == (root / original["audio"]).read_bytes()
+    assert not any(row["meta"]["condition"] == "only_music" for row in copies)
+    written = json.loads((manifest.parent / "sources.json").read_text())
+    assert written["duplicate_records"] == 2
+
+
+def test_near_duplicates_record_their_own_draws(inputs: Path, tmp_path: Path) -> None:
+    """A copy through `gain` differs from its original and notes `duplicate_gain_db`."""
+    recipe = _with_duplicates(_recipe(inputs, {"name": "clean"}), 1.0, [{"gain": [-6, -3]}])
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = {row["id"]: row for row in _rows(manifest)}
+    copies = [row for row in rows.values() if "duplicate_of" in row["meta"]]
+    assert len(copies) == 3
+    for copy in copies:
+        original = rows[copy["meta"]["duplicate_of"]]
+        assert -6 <= copy["meta"]["duplicate_gain_db"] <= -3
+        assert "gain_db" not in copy["meta"]
+        root = manifest.parent
+        assert (root / copy["audio"]).read_bytes() != (root / original["audio"]).read_bytes()
 
 
 @pytest.fixture
