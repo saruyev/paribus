@@ -307,7 +307,7 @@ No paid cloud ASR APIs for now; a hosted model is reached through `openai-http` 
 
 ### 10.3 Models chosen in T0
 
-Candidates for the default and the disagreement reference, from a smoke on the Mac ([asr](../bench/asr.md)): **Qwen3-ASR 1.7B** (best overall, no text on non-speech), **Parakeet TDT 0.6B v3** (fast, no text on non-speech, 25 European languages only, cannot be told the language), **Canary 1B v2** (via the NeMo sidecar; long audio needs chunking that paribus does not add), and **Whisper large-v3-turbo**, fastest in whisper.cpp, because many deployed pipelines use it (it writes "Thank you." over music). The final picks come from the full grid on a GPU (RTX 3080), with Voxtral served by vLLM added.
+Candidates for the default and the disagreement reference, from a smoke on the Mac ([asr](../bench/asr.md)): **Qwen3-ASR 1.7B** (best overall, no text on non-speech), **Parakeet TDT 0.6B v3** (fast, no text on non-speech, 25 European languages only, cannot be told the language), **Canary 1B v2** (in transformers and in the NeMo sidecar; in transformers it fails on audio past its encoder's length, so long audio is an open question), and **Whisper large-v3-turbo**, fastest in whisper.cpp, because many deployed pipelines use it (it writes "Thank you." over music). The final picks come from the full grid on a GPU (RTX 3080), with Voxtral served by vLLM added.
 
 ### 10.4 After ASR (planned)
 
