@@ -1,10 +1,10 @@
-"""Tests for paribus.engine.features.tagger_eval: only known corruption is judged."""
+"""Tests for paribus.components.tagger.scoring: only known corruption is judged."""
 
 from dataclasses import dataclass
 
 import pytest
 
-from paribus.engine.features.tagger_eval import (
+from paribus.components.tagger.scoring import (
     Scoring,
     TaggedClip,
     added_tag,

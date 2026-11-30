@@ -19,7 +19,7 @@ Confusion is the other way to be wrong: noise was added and the music score rose
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from paribus.engine.features.tagger import Tags
+from paribus.components.tagger import Tags
 
 
 @dataclass(frozen=True)

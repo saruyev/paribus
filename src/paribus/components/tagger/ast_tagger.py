@@ -16,8 +16,7 @@ import numpy as np
 import torch
 from transformers import ASTFeatureExtractor, ASTForAudioClassification
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.tagger import (
+from paribus.components.tagger import (
     AstConfig,
     Probs,
     Tags,
@@ -25,6 +24,7 @@ from paribus.engine.features.tagger import (
     tag_channels,
     window_channels,
 )
+from paribus.engine.audio import AudioData, Samples
 
 
 class AstTagger:

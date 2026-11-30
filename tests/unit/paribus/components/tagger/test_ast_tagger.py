@@ -1,4 +1,4 @@
-"""Tests for paribus.engine.features.ast_tagger, on a tiny random AST: no download."""
+"""Tests for paribus.components.tagger.ast_tagger, on a tiny random AST: no download."""
 
 import numpy as np
 import pytest
@@ -7,9 +7,9 @@ pytest.importorskip("transformers")
 
 from transformers import ASTConfig, ASTFeatureExtractor, ASTForAudioClassification
 
+from paribus.components.tagger import AstConfig
+from paribus.components.tagger.ast_tagger import AstTagger
 from paribus.engine.audio import AudioData
-from paribus.engine.features.ast_tagger import AstTagger
-from paribus.engine.features.tagger import AstConfig
 
 _LABELS = ["Speech", "Music", "Static"]
 _GROUPS = {"speech": ["Speech"], "music": ["Music"], "noise": ["Static"]}

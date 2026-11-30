@@ -1,4 +1,4 @@
-"""Tests for paribus.engine.features.efficientat and its vendored network: no download."""
+"""Tests for paribus.components.tagger.efficientat and its vendored network: no download."""
 
 from pathlib import Path
 
@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 import torch
 
+from paribus.components.tagger import EfficientAtConfig
+from paribus.components.tagger.efficientat import EfficientAtTagger, _weights
+from paribus.components.tagger.vendor.efficientat import MelSpectrogram, mobilenet
+from paribus.components.tagger.vendor.efficientat.mel import _kaldi_mel_banks
 from paribus.engine.audio import AudioData
-from paribus.engine.features.efficientat import EfficientAtTagger, _weights
-from paribus.engine.features.tagger import EfficientAtConfig
-from paribus.engine.features.vendor.efficientat import MelSpectrogram, mobilenet
-from paribus.engine.features.vendor.efficientat.mel import _kaldi_mel_banks
 
 _GROUPS = {"speech": ["Speech"], "music": ["Music"], "noise": ["Static"]}
 

@@ -1,10 +1,9 @@
-"""Tests for paribus.engine.features.tagger: groups, pooling and the registry."""
+"""Tests for paribus.components.tagger: groups, pooling and the registry."""
 
 import numpy as np
 import pytest
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.tagger import (
+from paribus.components.tagger import (
     Probs,
     TaggerConfig,
     audioset_labels,
@@ -16,6 +15,7 @@ from paribus.engine.features.tagger import (
     tag_channels,
     window_channels,
 )
+from paribus.engine.audio import AudioData, Samples
 
 _LABELS = ["Speech", "Music", "Guitar", "Static"]
 _GROUPS = {"speech": ["Speech"], "music": ["Music", "Guitar"], "noise": ["Static"]}

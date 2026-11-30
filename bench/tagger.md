@@ -79,7 +79,7 @@ model once, keeps the window scores, and pools them every way the grid's `pools`
 (default `[max, mean]`), so one tagger gives a summary row per pool. The shipped groups
 are `music` (156 classes, singing included), `noise` (313 classes: things, nature,
 animals, channel and background sounds) and `speech` (8). They are in
-`src/paribus/engine/features/audioset_groups.yaml`, with how they were built.
+`src/paribus/components/tagger/audioset_groups.yaml`, with how they were built.
 
 Channels are never mixed. A record that names a `channel` (one side of a call in
 `t0-stereo`) is tagged on that channel and compared with that side's clean version. A
@@ -132,7 +132,7 @@ Every tagger also takes `name` (its label in the results), `groups`, `window_s`
 bench pools by the grid's `pools` instead). `threads` defaults to 1, so speeds compare
 fairly with the single-threaded VADs; raise it to see the speed on more cores, and the
 summary shows it next to `rtf`. The EfficientAT network is an adapted copy of the
-author's code (`src/paribus/engine/features/vendor/efficientat`, MIT; its `NOTICE.md`
+author's code (`src/paribus/components/tagger/vendor/efficientat`, MIT; its `NOTICE.md`
 says what changed); its weights are downloaded and checked against `sha256`.
 
 Your own groups need no code. Any AudioSet class name works, and a misspelled one fails
@@ -154,7 +154,7 @@ which group.
 ### 4. Add your own tagger
 
 Your own model goes in your own file, next to the grid. You import only from
-`paribus.engine.features.tagger`. A tagger needs `labels` (its class names, in output
+`paribus.components.tagger`. A tagger needs `labels` (its class names, in output
 order), `tags(audio)` (pooled scores) and `window_scores(audio)` (the scores per window,
 which the bench pools itself); `tag_channels` and `window_channels` do the resampling,
 windows and groups, so you only write `classify`: windows shaped `(windows, frames)` in,
@@ -171,7 +171,7 @@ import numpy as np
 from pydantic import Field
 
 from paribus.engine.audio import AudioData
-from paribus.engine.features.tagger import (
+from paribus.components.tagger import (
     Probs,
     TaggerConfig,
     Tags,

@@ -259,7 +259,7 @@ def _ast(config: AstConfig) -> Tagger:
         ImportError: If `transformers` or `torch` is not installed.
     """
     try:
-        from paribus.engine.features.ast_tagger import load_ast
+        from paribus.components.tagger.ast_tagger import load_ast
     except ModuleNotFoundError as error:
         if error.name not in {"transformers", "torch"}:
             raise
@@ -279,7 +279,7 @@ def _efficientat(config: EfficientAtConfig) -> Tagger:
         ImportError: If `torch` is not installed.
     """
     try:
-        from paribus.engine.features.efficientat import load_efficientat
+        from paribus.components.tagger.efficientat import load_efficientat
     except ModuleNotFoundError as error:
         if error.name != "torch":
             raise

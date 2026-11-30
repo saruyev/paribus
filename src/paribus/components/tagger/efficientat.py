@@ -18,8 +18,7 @@ from urllib.parse import urlparse
 import numpy as np
 import torch
 
-from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.tagger import (
+from paribus.components.tagger import (
     EfficientAtConfig,
     Probs,
     Tags,
@@ -28,8 +27,9 @@ from paribus.engine.features.tagger import (
     tag_channels,
     window_channels,
 )
-from paribus.engine.features.vendor.efficientat import MelSpectrogram, mobilenet
-from paribus.engine.features.vendor.efficientat.mobilenet import MN
+from paribus.components.tagger.vendor.efficientat import MelSpectrogram, mobilenet
+from paribus.components.tagger.vendor.efficientat.mobilenet import MN
+from paribus.engine.audio import AudioData, Samples
 
 
 class EfficientAtTagger:
