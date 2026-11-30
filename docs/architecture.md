@@ -178,13 +178,24 @@ The engine searches for slices; the agent steers the search and interprets it.
 | filter | drop inputs in a slice (no speech, duplicates, wrong language) |
 | preprocess | trim non-speech with a public VAD, resample, loudness-normalise, denoise |
 | route | send a slice to another model or path |
-| model / parameters | another ASR model, decoding parameters exposed by the adapter |
+| model / runtime / parameters | another ASR model, the same weights in another runtime, decoding parameters or runtime defaults exposed by the adapter |
+| chunking | re-chunk the pipeline's pieces, merge short ones (with overlap), pack short records of different groups into one request to meet a per-request billing minimum |
 | user-defined | a Python callable the user registers as a fix |
+
+Candidates the T0 benchmarks already point at:
+- **Cross-channel gating** on stereo calls: keep a channel's speech only where that channel is louder than the other, because every VAD fires on the other speaker's leak.
+- **Closed language list** for LID and forced language for ASR, from the languages the traffic actually has.
+- **Split by language**: find a switch with 3 s LID windows, transcribe each part with its language forced, instead of letting the model translate or garble the insert.
+- **VAD trim** at a stricter threshold before ASR, against hallucinations on music, noise and silence.
+- **Runtime defaults**: the same Whisper weights loop on a long clip under music with faster-whisper's defaults (beam 5, temperature fallback, previous text as context) and do not with greedy decoding in transformers.
+
+**Fixes that change the record set** (chunking, merging, packing) carry an offset map: `(out_start, out_end, source_record, source_start)` for every output span, covering cuts, merges and overlaps. Results are mapped back and compared per group (`group_id` + `offset`), words duplicated at an overlapping seam are removed, and the side effects are measured: words lost or misattributed at a seam, context from one record bleeding into another. Packing records of different groups is allowed only where the user's privacy or tenant rules allow it; that is a precondition of the fix, not a side effect.
 
 **Experiment protocol**
 - Held-out sample, never used to find the slice.
 - Paired design: the same inputs through the unchanged pipeline and the fixed one.
 - Primary metric: the symptom rate on the chosen signal rung.
+- Cost from the cost model, which knows the provider's billing unit, per-request minimum and rounding, so a fix that shortens audio but adds requests is priced honestly.
 - **Side effects are first-class**: WER on the gold subset if any, speech wrongly removed (measured with a reference model or gold on what the fix cut), inputs wrongly dropped, latency, cost.
 - Statistics: paired bootstrap CIs, effect sizes, multiple-testing correction across fixes.
 - Repeat runs where the pipeline is non-deterministic; timing metrics use warmup and interleaving.
@@ -253,17 +264,57 @@ class SessionState(TypedDict):
 
 ## 10. ASR adapters
 
+paribus ships no ASR model. A model is an `Asr` (`engine/features/asr.py`):
+
 ```python
-class ASRAdapter(Protocol):
-    profile: ASRProfile                      # name, signals it exposes, cost model, limits
-    def transcribe(self, audio: AudioRef, params: Params) -> Transcript  # text, segments, timestamps, confidences
+class Asr(Protocol):
+    languages: Sequence[str]           # what the model card says it knows
+    forces_language: bool              # can it be told which language to expect
+    def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]: ...
+    def runtime(self) -> dict[str, str]: ...      # framework, versions, device, precision, build
+    def settings(self) -> dict[str, Any]: ...     # every setting applied, the runtime's defaults included
+    def close(self) -> None: ...
 ```
 
-- Model choice is configuration. Stage 1 ships two local adapters that run on a laptop (one current open model as the default, one from a different family as the reference for disagreement), chosen after checking what runs well on Apple Silicon; a Whisper-family adapter, because many deployed pipelines use it; and one API adapter as an example of the remote path.
-- **User pipeline adapter**: a Python callable `transcribe(audio, params) -> Transcript`, so the user's real pipeline (with its own preprocessing) can be the system under test.
+One transcript per channel; `language=None` leaves the language to the model. The full pipeline adapter (cost model, model-specific signals as `asr_model` features) is built on top of this protocol in a later task.
+
+- **User pipeline adapter**: the user's own pipeline, with its own preprocessing, registered as an `Asr`, so it can be the system under test.
 - **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter.
-- Model-specific signals are declared by the adapter profile and become `asr_model` features.
-- **The runtime is a variable, not a fixed choice.** The same weights behave differently in faster-whisper, transformers, whisper.cpp or a user's own engine (chunking, decoding defaults, quantization), so each model + runtime pair is its own adapter, compared like models, and every run records the runtime and every setting it applied. A runtime is measured as the user builds and runs it: no wrapper of ours that changes its build, version or defaults. Engines outside Python run in their own process behind the [sidecar protocol](sidecar-protocol.md).
+
+### 10.1 The runtime is a dimension
+
+The same weights behave differently in faster-whisper, transformers, whisper.cpp, vLLM or a user's own engine: chunking, a built-in VAD, decoding defaults, quantization. So a comparison is a grid of **model × runtime × settings**, and paribus helps choose the runtime, not only the model.
+
+- One entry is one model in one runtime with one set of settings. Each runtime is its own type; its settings are typed fields named and defaulted as the runtime names them, and `options` passes anything else through as written (unchecked, reported back by `settings()`).
+- **Measured as deployed.** Production ASR runs on GPUs, so runtimes that exist only on a Mac (MLX) are not supported, not even as plugins. No wrapper of ours may change a runtime's build, version or defaults, or add latency the native runtime does not have: whisper.cpp is built from the user's checkout with the user's flags, not taken from someone's Python binding.
+- Every run records `runtime()` and `settings()`; without both, two runs cannot be told apart or repeated. Speed is reported twice: `rtf` from the engine's own time where it reports one, `wall_rtf` for the whole round trip.
+
+| Type | Runtime |
+|---|---|
+| `faster-whisper` | CTranslate2 |
+| `whisper-transformers` | Whisper in Hugging Face transformers |
+| `transformers-asr` | any other ASR model transformers carries (Parakeet, Canary, Qwen3-ASR, wav2vec2...); prompted families added with `register_family` |
+| `openai-http` | any server with OpenAI's `/v1/audio/transcriptions` (vLLM, speaches, whisper.cpp server, the user's own); what the server does on top of the model is unknown, so `settings()` says `server_defaults: unknown` and the user declares what they know in `server_notes` |
+| `sidecar` | any engine in its own process, speaking the [sidecar protocol](sidecar-protocol.md) (length-prefixed JSON over stdin/stdout): the whisper.cpp shim in `native/whisper_shim`, NeMo in `sidecars/nemo` (its own venv and lock), the user's C++, Rust, Go or C# service. Python sidecars use the dependency-free `paribus-sidecar` SDK; `make sidecar-check` checks one before it enters a grid |
+
+No paid cloud ASR APIs for now; a hosted model is reached through `openai-http` when needed.
+
+### 10.2 Failures and language are results
+
+- **A model that fails on a clip** (a port that cannot take audio past its encoder's length, a sidecar that died) does not stop the run: the clip is recorded as `failed` with the error, and how often a model breaks is part of its result. paribus does not chunk long audio for a model that does not; how it copes past its training length is measured.
+- **No skip for "cannot detect a language".** A model run without a language that writes garbage (Canary prompted as English translating Spanish) has given its answer; it is measured, not excused.
+- **Where the language comes from** is compared in four modes: `auto` (the model decides), `forced-lid` (an external LID's answer), `hybrid` (the LID only when the model is unsure or disagrees, both runs paid for) and `oracle` (the truth, the ceiling). A model that cannot be told the language runs in `auto` only, and the skips are counted.
+
+### 10.3 Models chosen in T0
+
+Candidates for the default and the disagreement reference, from a smoke on the Mac ([asr](../bench/asr.md)): **Qwen3-ASR 1.7B** (best overall, no text on non-speech), **Parakeet TDT 0.6B v3** (fast, no text on non-speech, 25 European languages only, cannot be told the language), **Canary 1B v2** (via the NeMo sidecar; long audio needs chunking that paribus does not add), and **Whisper large-v3-turbo**, fastest in whisper.cpp, because many deployed pipelines use it (it writes "Thank you." over music). The final picks come from the full grid on a GPU (RTX 3080), with Voxtral served by vLLM added.
+
+### 10.4 After ASR (planned)
+
+Three components the pipeline often runs after the model, each needing its own benchmark and component type:
+- **Timestamps**: not every model gives them and the ones given are often imprecise; the question per setup is whether a forced aligner is needed (truth: LibriSpeech word alignments).
+- **Diarization**: who spoke when, for mono recordings of several speakers.
+- **Formatting / ITN**: the model's own punctuation and number formatting (Whisper has invented whole segments doing it) versus a separate text-normalization step, and currency, date and number formats.
 
 ---
 
