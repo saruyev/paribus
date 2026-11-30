@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: design, 2026-11-27. Stage 1 is not built yet.
+Status: 2026-11-30. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). The engine, the agent and the CLI are not built yet.
 
 ---
 
@@ -15,7 +15,7 @@ A team runs an ASR pipeline. Something is wrong: invented text, high cost, slow 
 paribus does that loop:
 
 1. **Symptom**: a description plus a sample of real inputs and the pipeline's outputs.
-2. **Signals**: it decides, per sample, whether the symptom is present, using the best quality signal available (section 4).
+2. **Signals**: it decides, per record, whether the symptom is present, using the best quality signal available (section 4).
 3. **Features**: it computes interpretable features of each input and output (speech ratio, music, noise, language, duration, …).
 4. **Slices**: it finds slices of the input where the symptom concentrates, and prices them: share of traffic, share of the symptom, money, latency.
 5. **Fixes**: it proposes interventions (drop, trim, preprocess, reroute, change model or parameters) and verifies each with a controlled experiment, including the damage the fix causes.
@@ -30,6 +30,11 @@ paribus does that loop:
 ### Why an agent
 Feature computation, statistics and experiments are deterministic code. The agent does what that code cannot: read the symptom, choose which signals and features matter, form hypotheses, look at examples, decide which slices are worth testing, design the experiment for each fix, and explain the result. It never produces a number.
 
+### What counts as evidence
+- **Real data decides.** Whether a feature, a model or a fix is worth anything is judged on the user's own pipeline data: does a slice explain the symptom, does a fix move it in a controlled experiment. Public corpora are cleaner than real calls, so a comforting number on LibriSpeech proves nothing about a deployed pipeline.
+- **Synthetic sets measure sensitivity only.** A built test set ([testsets](../testsets/README.md)) tells what a known, added corruption does: does a tagger's music score rise when music is mixed in, at what SNR a VAD starts losing words. It is never used for an absolute claim such as "false positives on clean audio", because the "clean" source has its own noise that real data would count.
+- **Strata, not random samples.** Real traffic depends on the customer, the region, the hour, the codec. A random sample hides the strata where an estimate is badly wrong, and fixes are decided per stratum anyway. Every check on user data samples per stratum (from metadata and from audio features), reports per stratum, and flags strata with too few clips.
+
 ### Non-goals
 - Not an ASR model and not a VAD. paribus ships no segmentation or filtering algorithm of its own; fixes use public components (for example Silero VAD) or the user's own.
 - Not a monitoring SaaS. It runs locally, on the user's data, on demand.
@@ -42,7 +47,7 @@ Feature computation, statistics and experiments are deterministic code. The agen
 
 1. **Try it**: `uvx paribus demo` replays a recorded investigation on the bundled example (public speech with injected silence, music and noise). No key, no download.
 2. **Point at data**: `paribus init` writes `paribus.yaml`: where the inputs are (a folder or a manifest), where the existing outputs are (if any), which ASR adapter runs the pipeline for experiments, and what the cost model is.
-3. **Profile**: `paribus profile` computes features for a sample (default 2,000 inputs) and shows the input landscape: duration, speech ratio, music, noise, language, duplicates. This step alone often answers the question.
+3. **Profile**: `paribus profile` computes features for a sample, drawn per stratum (customer, region, hour, codec, channels, duration, as the metadata and the audio allow), and shows the input landscape per stratum: duration, speech ratio, music, noise, language, duplicates. This step alone often answers the question.
 4. **Investigate**: `paribus investigate "transcripts contain text that was never said"` runs the loop: signals → slices → fixes → experiments.
 5. **Label on demand**: when the signals disagree or confidence is low, paribus asks for labels on a small, chosen set (`paribus label`: plays audio, shows the transcript, one key per verdict).
 6. **Report**: `paribus report` writes markdown with the slices, their price, the verified fixes and their side effects, and the experiments behind each claim.
@@ -59,9 +64,11 @@ Example finding:
 
 | Concept | Meaning |
 |---|---|
-| **Sample** | one input (audio file or segment) with metadata, and the pipeline output for it, if known |
+| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, channel, metadata, the reference and the pipeline's output if known |
+| **Group** | the records cut from one recording (`group_id`, each with its `offset`); a recording the pipeline sends in pieces is scored and compared as a whole |
+| **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale) |
 | **Symptom** | the problem in the user's words, mapped to one or more signals |
-| **Signal** | a per-sample judgement that the symptom is present, with its source and reliability (section 4) |
+| **Signal** | a per-record judgement that the symptom is present, with its source and reliability (section 4) |
 | **Feature** | an interpretable value computed from an input or an output |
 | **Slice** | a rule over features (`speech_ratio < 0.1`, `music_prob > 0.5 and duration > 30s`) |
 | **Fix** | an intervention: filter, preprocessing, routing, model or parameter change |
@@ -79,7 +86,9 @@ Most real pipelines have no reference transcripts. paribus uses the best signal 
 | 1 | **Output heuristics**: text where VAD finds no speech, repetition loops, compression ratio, words per second of speech out of range, known filler phrases, empty output | free | model-agnostic |
 | 1 | **Model-specific confidence**: e.g. `no_speech_prob`, `avg_logprob` for Whisper-family models, word confidences from APIs | free | declared by the ASR adapter profile |
 | 2 | **Cross-model disagreement**: run a second ASR model, preferably from another family, and measure disagreement (WER between the two) | compute | strong without labels; the two models' errors should not be correlated |
-| 3 | **Gold labels**: reference transcripts if the user has them, or a small set paribus asks for | human time | paribus chooses which samples to label (disagreements, slice boundaries), not a random sample |
+| 3 | **Gold labels**: reference transcripts if the user has them, or a small set paribus asks for | human time | paribus chooses which records to label (disagreements, slice boundaries), not a random sample |
+
+A model-specific signal is only as good as the model and runtime that produce it: Whisper turbo in faster-whisper returns `no_speech_prob` 0.0 on every clip, so its usefulness is measured per model and runtime, never assumed from the model family.
 
 Every signal has a measured reliability: once some gold labels exist, paribus reports how well each cheaper signal agrees with gold, and weights them accordingly. A finding states which rung it rests on.
 
