@@ -1,0 +1,6 @@
+# Settings shared by every environment (paribus.settings.app.AppSettings).
+# Layers, each overriding the one before: code defaults -> this file ->
+# config/<env>.yaml ($PARIBUS_ENV: dev, ci, live) -> PARIBUS_* environment variables.
+# An unknown key is an error. Secrets never go here: profiles name them (SecretRef).
+
+cache_dir: ~/.cache/paribus

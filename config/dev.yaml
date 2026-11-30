@@ -1,0 +1,2 @@
+# Local development.
+# Overrides config/base.yaml when PARIBUS_ENV=dev; empty means nothing differs yet.
