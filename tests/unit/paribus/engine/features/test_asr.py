@@ -4,6 +4,7 @@ from collections.abc import Iterator, Sequence
 
 import numpy as np
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from paribus.engine.audio import AudioData, Samples
@@ -115,3 +116,10 @@ def test_registered_types_are_built_from_yaml_settings() -> None:
     assert _EchoConfig(type="echo", languages=["en"]).label == "echo"
     with pytest.raises(ValueError, match="already registered"):
         register_asr("echo", _EchoConfig, _Echo)
+
+
+def test_a_language_yaml_read_as_false_is_refused_with_the_fix() -> None:
+    """Unquoted `no` is false in YAML; the error says to quote it."""
+    raw = yaml.safe_load("type: echo\nlanguages: [en, no]\n")
+    with pytest.raises(ValidationError, match="quote the codes"):
+        AsrConfig.model_validate(raw)

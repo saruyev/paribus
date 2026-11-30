@@ -30,6 +30,7 @@ whisper_full_params whisper_full_default_params(enum whisper_sampling_strategy s
     std::memset(&params, 0, sizeof params);
     params.strategy = strategy;
     params.no_context = true;
+    params.language = "en";  // whisper.cpp's own default
     params.greedy.best_of = 5;
     params.beam_search.beam_size = strategy == WHISPER_SAMPLING_BEAM_SEARCH ? 5 : -1;
     return params;

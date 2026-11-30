@@ -45,6 +45,9 @@ class OpenAiHttpConfig(AsrConfig):
         response_format: `verbose_json` (language, segments, signals) or `json` (text).
         options: Further form fields, by the server's names (`temperature`, `prompt`,
             vLLM's own ones), sent as they are.
+        server_notes: What you know about the server that the API does not tell: its
+            own VAD, decoding defaults, engine version (`{vad: silero, temperature: 0}`).
+            Reported as you wrote it, marked as declared, never checked.
     """
 
     type: Literal["openai-http"] = "openai-http"
@@ -53,6 +56,7 @@ class OpenAiHttpConfig(AsrConfig):
     api_key_env: str | None = None
     timeout_s: float = Field(default=600.0, gt=0)
     response_format: Literal["verbose_json", "json"] = "verbose_json"
+    server_notes: dict[str, Any] = Field(default_factory=dict)
 
 
 def wav_bytes(samples: Samples, sample_rate: int) -> bytes:
@@ -166,9 +170,15 @@ class OpenAiHttpAsr:
     def settings(self) -> dict[str, Any]:
         """The form fields every request sends, `options` included, and the timeout.
 
-        The server's own defaults are not reported by the API, so they cannot be shown.
+        What the server applies on top (its own VAD, decoding defaults) the API does not
+        report, so `server_defaults` says it is unknown, and `server_notes.*` carries
+        what the config declares about it. Two rows of one weights behind different
+        servers are therefore not the same runtime, whatever their fields say.
         """
-        return self._fields() | {"timeout_s": self._config.timeout_s}
+        notes = {f"server_notes.{key}": value for key, value in self._config.server_notes.items()}
+        return (
+            self._fields() | {"timeout_s": self._config.timeout_s, "server_defaults": "unknown"}
+        ) | notes
 
     def close(self) -> None:
         """Close the connection."""

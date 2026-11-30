@@ -88,6 +88,22 @@ class AsrConfig(BaseModel):
     threads: int = Field(default=1, ge=1)
     options: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("languages", mode="before")
+    @classmethod
+    def _quoted(cls, value: Any) -> Any:
+        """Refuse a code YAML turned into a boolean, with the fix: unquoted, `no`
+        (Norwegian) reads as false, and the plain type error would not say why.
+
+        Raises:
+            ValueError: If an entry is a boolean.
+        """
+        if isinstance(value, list) and any(isinstance(code, bool) for code in value):
+            raise ValueError(
+                "a language code read as true/false: YAML reads an unquoted no, yes, on "
+                "or off as a boolean, so quote the codes ('no')"
+            )
+        return value
+
     @field_validator("languages")
     @classmethod
     def _codes(cls, value: list[str]) -> list[str]:

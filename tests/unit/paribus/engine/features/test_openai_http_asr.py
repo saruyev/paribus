@@ -156,7 +156,18 @@ def test_options_go_as_form_fields_and_show_in_settings(server: tuple[_Server, s
         "temperature": 0.0,
         "stream": False,
         "timeout_s": 30,
+        "server_defaults": "unknown",
     }
+
+
+def test_declared_server_notes_are_reported_as_declared(server: tuple[_Server, str]) -> None:
+    """What the config says about the server shows up, marked as notes, unsent."""
+    state, url = server
+    asr = _asr(url, server_notes={"vad": "silero", "temperature": 0})
+    asr.transcribe(_audio())
+    settings = asr.settings()
+    assert (settings["server_notes.vad"], settings["server_notes.temperature"]) == ("silero", 0)
+    assert "vad" not in state.requests[0]["fields"]
 
 
 def test_the_key_comes_from_the_environment_and_never_into_runtime(

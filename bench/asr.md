@@ -110,6 +110,9 @@ A clip the LID run does not have (music, sets it did not see) is skipped in
 no answer from the LID, a language the model does not know, a model that cannot be told
 the language.
 
+Quote language codes that YAML reads as booleans: an unquoted `no` (Norwegian) is
+`false`, and the grid is refused with that hint. `"no"` works.
+
 ### Running a sample: `sample`
 
 ```yaml
@@ -129,7 +132,12 @@ two grids run on the same sample. Remove `sample` to run every clip.
   condition, language and bucket each also come as `all`.
 - `run.json`: the grid, the manifests, every model's `runtime()` (framework, versions,
   device, precision, build) and `settings()` as it applied them (its framework's own
-  defaults included), the skips, the code version and the machine.
+  defaults included), the skips, the failures, the code version and the machine.
+
+A model that raises an error on a clip (a transformers port that cannot take audio past
+its encoder's length, a sidecar that died) does not stop the run: the clip is left out
+of the scores and listed under `failed` in `run.json`, with the model, the mode and the
+error. How often a model breaks, and on what, is part of its result.
 
 ## Customizing
 
@@ -271,6 +279,21 @@ trip, server and network included.
 A server that wants a key reads it from the variable `api_key_env` names
 (`api_key_env: MY_SERVER_KEY`); the key never goes in the grid or the results.
 `runtime()` names the host and the version the server gives at `/version`, if it does.
+
+The API does not say what the server does on top of the model, and servers do a lot: one
+may run its own VAD before the model or change the decoding defaults, so the same
+weights behind it are not the runtime you would get in-process. `settings()` therefore
+reports `server_defaults: unknown`. Write down what you know in `server_notes`; it goes
+into `run.json` as declared, unchecked and unsent:
+
+```yaml
+  - type: openai-http
+    name: speaches-turbo
+    base_url: http://127.0.0.1:8000/v1
+    model: deepdml/faster-whisper-large-v3-turbo-ct2
+    languages: [en, es, "no"]
+    server_notes: {vad: silero, temperature: 0, faster_whisper: 1.1.1}
+```
 
 ### whisper.cpp
 

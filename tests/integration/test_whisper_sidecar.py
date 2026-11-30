@@ -118,6 +118,12 @@ def test_parallel_runs_are_all_answered_with_their_settings(sidecar: _Sidecar) -
     assert [token["special"] for token in segment["tokens"]] == [True, False]
 
 
+def test_no_language_means_auto_not_whisper_cpps_english(sidecar: _Sidecar) -> None:
+    """The protocol leaves a missing language to the engine; whisper.cpp would say "en"."""
+    sidecar.send({"op": "run", "id": 1, "n_samples": 160}, [0.0] * 160)
+    assert sidecar.receive()["params"]["language"] == "auto"
+
+
 def test_half_a_character_in_a_token_is_replaced_not_fatal(sidecar: _Sidecar) -> None:
     """A token holding half of a UTF-8 character still gives valid JSON."""
     sidecar.send({"op": "run", "id": 1, "n_samples": 160}, [0.0] * 160)

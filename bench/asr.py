@@ -208,6 +208,7 @@ class _Run:
         units: What is scored: every record of every set, pieces grouped, in order.
         scored: Every clip a model ran, by model and mode.
         skipped: Clips left out, by (model, mode, reason).
+        failed: Clips the model raised an error on, each with the error.
         models: Per model, what it ran on and the settings it applied.
     """
 
@@ -215,6 +216,7 @@ class _Run:
     units: list[Unit]
     scored: list[Scored] = field(default_factory=list)
     skipped: Counter[tuple[str, str, str]] = field(default_factory=Counter)
+    failed: list[dict[str, str]] = field(default_factory=list)
     models: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -349,14 +351,21 @@ class _Piece:
 def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:
     """Run one model on every unit in every mode, then record what it ran on.
 
-    A unit is skipped in a mode, and counted once, if any of its pieces is.
+    A unit is skipped in a mode, and counted once, if any of its pieces is. A unit the
+    model raises an error on is not scored but recorded as failed, with the error, and
+    the run goes on: a model that breaks on long audio is a result, not a crash.
     """
     for unit, mode in product(run.units, run.grid.modes):
         skip = next((r for r in (_skip_reason(asr, clip, mode) for clip in unit) if r), "")
         if skip:
             run.skipped[(label, mode, skip)] += 1
             continue
-        pieces = [_run_piece(asr, clip, mode, run.grid) for clip in unit]
+        try:
+            pieces = [_run_piece(asr, clip, mode, run.grid) for clip in unit]
+        except ModelError as error:
+            failure = {"model": label, "mode": mode, "clip": _unit_id(unit)}
+            run.failed.append(failure | {"error": str(error)[:500]})
+            continue
         record = unit[0].record
         asr_clip = AsrClip(
             language=record.language,
@@ -376,10 +385,28 @@ def run_model(label: str, asr: Asr, run: _Run, out: Any) -> None:
     run.models[label] = {"runtime": asr.runtime(), "settings": asr.settings()}
 
 
+class ModelError(RuntimeError):
+    """A model raised an error on a clip; the message names the error's type."""
+
+
+def _unit_id(unit: Unit) -> str:
+    """The id a unit is reported by: its group's, or its one record's."""
+    record = unit[0].record
+    return str(record.group_id) if len(unit) > 1 else record.id
+
+
 def _run_piece(asr: Asr, clip: Clip, mode: str, grid: Grid) -> _Piece:
-    """Load one record and transcribe it in `mode`."""
+    """Load one record and transcribe it in `mode`.
+
+    Raises:
+        ModelError: If the model raises any error; a record that does not load is not
+            the model's failure and is raised as it is.
+    """
     audio = load_audio(clip.record)
-    transcripts, wall_ms, rerun = _transcribe(asr, clip, mode, audio, grid)
+    try:
+        transcripts, wall_ms, rerun = _transcribe(asr, clip, mode, audio, grid)
+    except Exception as error:
+        raise ModelError(f"{type(error).__name__}: {error}") from error
     return _Piece(clip, transcripts, wall_ms, rerun, audio.duration)
 
 
@@ -432,7 +459,8 @@ def print_table(rows: list[dict[str, Any]]) -> None:
 
 
 def write_run(manifests: list[Path], run: _Run, path: Path) -> None:
-    """Write what was run: grid, manifests, models' runtime and settings, skips, machine."""
+    """Write what was run: grid, manifests, models' runtime and settings, skips,
+    failures, machine."""
     document = {
         "grid": run.grid.model_dump(mode="json"),
         "manifests": [str(manifest.resolve()) for manifest in manifests],
@@ -442,6 +470,7 @@ def write_run(manifests: list[Path], run: _Run, path: Path) -> None:
             {"model": model, "mode": mode, "reason": reason, "clips": count}
             for (model, mode, reason), count in sorted(run.skipped.items())
         ],
+        "failed": run.failed,
         "models": run.models,
         **run_info(_PACKAGES),
     }
@@ -482,7 +511,8 @@ def main() -> None:
     print_table(rows)
     write_run(args.manifest, run, args.out / "run.json")
     print(
-        f"scored {len(run.scored)} clip runs, skipped {sum(run.skipped.values())}; wrote {args.out}"
+        f"scored {len(run.scored)} clip runs, skipped {sum(run.skipped.values())}, "
+        f"failed {len(run.failed)}; wrote {args.out}"
     )
 
 

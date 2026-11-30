@@ -179,7 +179,9 @@ json dump(P params, const std::vector<Field<P>> & fields) {
 }
 
 // whisper_full_params for one run: the defaults of the requested `strategy`
-// ("greedy" unless given, or "beam"), then every other key of `values`.
+// ("greedy" unless given, or "beam"), then every other key of `values`. The one default
+// changed is `language`: whisper.cpp's is "en", but in the protocol a missing language
+// means the engine detects it, so it is "auto" unless `values` names one.
 // Throws std::invalid_argument on a bad strategy, key or value.
 whisper_full_params full_params(const json & values, std::list<std::string> & strings) {
     whisper_sampling_strategy strategy = WHISPER_SAMPLING_GREEDY;
@@ -193,6 +195,7 @@ whisper_full_params full_params(const json & values, std::list<std::string> & st
         }
     }
     whisper_full_params params = whisper_full_default_params(strategy);
+    params.language = "auto";
     apply(params, values, full_fields(), strings, {"strategy"});
     return params;
 }

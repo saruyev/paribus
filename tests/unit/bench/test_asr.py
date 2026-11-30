@@ -20,10 +20,12 @@ from paribus.engine.types import TextSegment, Transcript
 
 
 class _ParrotConfig(AsrConfig):
-    """Settings of a fake ASR; `forces` says whether it can be told the language."""
+    """Settings of a fake ASR; `forces` says whether it can be told the language, and
+    `breaks` makes it raise whenever it is left to decide."""
 
     languages: list[str] = Field(default_factory=lambda: ["en", "es"])
     forces: bool = True
+    breaks: bool = False
 
 
 class _Parrot:
@@ -47,6 +49,8 @@ class _Parrot:
     def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]:
         """`hola mundo` in Spanish when told so, else `hello world` in English, 40% sure."""
         self.calls.append(language)
+        if self._config.breaks and language is None:
+            raise IndexError("index 1024 is out of bounds")
         if language == "es":
             heard = Transcript(text="Hola, mundo.", language="es", signals={"engine_ms": 10.0})
         else:
@@ -205,6 +209,20 @@ def test_a_model_that_cannot_be_told_the_language_runs_auto_only(
     assert {row["mode"] for row in _rows(out)} == {"auto"}
     [skip] = json.loads((out / "run.json").read_text())["skipped"]
     assert (skip["reason"], skip["clips"]) == ("model cannot be told the language", 3)
+
+
+def test_a_model_error_on_a_clip_is_recorded_and_the_run_goes_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every auto clip fails with its error in run.json; oracle is still scored."""
+    grid = "modes: [auto, oracle]\nmodels: [{{type: parrot, name: p, breaks: true}}]\n"
+    out = _main(tmp_path, monkeypatch, grid)
+    failed = json.loads((out / "run.json").read_text())["failed"]
+    assert sorted(f["clip"] for f in failed) == ["es1", "fr1", "music"]
+    assert {(f["model"], f["mode"], f["error"]) for f in failed} == {
+        ("p", "auto", "IndexError: index 1024 is out of bounds")
+    }
+    assert {row["mode"] for row in _rows(out)} == {"oracle"}
 
 
 def test_modes_that_read_a_lid_run_need_one() -> None:
