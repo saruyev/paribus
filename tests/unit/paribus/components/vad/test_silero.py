@@ -5,8 +5,8 @@ import pytest
 
 pytest.importorskip("silero_vad")
 
+from paribus.components.vad import build_vad
 from paribus.engine.audio import AudioData
-from paribus.engine.features.vad import build_vad
 
 
 def test_silence_has_no_speech() -> None:

@@ -26,9 +26,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
-from paribus.engine.audio import load_audio
-from paribus.engine.features.vad import Span, Vad, VadConfig, build_vad, union
-from paribus.engine.features.vad_eval import (
+from paribus.components.vad import Span, Vad, VadConfig, build_vad, union
+from paribus.components.vad.scoring import (
     ClipScore,
     Scoring,
     Truth,
@@ -36,6 +35,7 @@ from paribus.engine.features.vad_eval import (
     score_clip,
     summarize,
 )
+from paribus.engine.audio import load_audio
 from paribus.engine.types import SampleRecord
 
 # Packages whose versions decide the results, recorded in run.json.

@@ -6,9 +6,8 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from paribus.engine.audio import AudioData
-from paribus.engine.features import vad as vad_module
-from paribus.engine.features.vad import (
+from paribus.components import vad as vad_module
+from paribus.components.vad import (
     SileroConfig,
     Span,
     Vad,
@@ -20,6 +19,7 @@ from paribus.engine.features.vad import (
     register_vad,
     union,
 )
+from paribus.engine.audio import AudioData
 
 
 class _FixedConfig(VadConfig):

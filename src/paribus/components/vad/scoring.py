@@ -22,7 +22,7 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from paribus.engine.features.vad import Span
+from paribus.components.vad import Span
 
 type TruthKind = Literal["alignment", "utterance_bounds"]
 type Mask = npt.NDArray[np.bool_]

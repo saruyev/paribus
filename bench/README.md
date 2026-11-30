@@ -74,9 +74,9 @@ manifests ──► each record: decode once, as it is ──► every VAD of th
 
 | File | Role |
 |---|---|
-| `src/paribus/engine/features/vad.py` | The `Vad` protocol, the `register_vad` / `build_vad` registry and the settings of the built-in VADs. |
-| `src/paribus/engine/features/silero.py`, `webrtc.py` | The built-in VADs: thin wrappers that pass settings through and convert the output. |
-| `src/paribus/engine/features/vad_eval.py` | Scoring: truth and prediction as frame masks, compared frame by frame. |
+| `src/paribus/components/vad/__init__.py` | The `Vad` protocol, the `register_vad` / `build_vad` registry and the settings of the built-in VADs. |
+| `src/paribus/components/vad/silero.py`, `webrtc.py` | The built-in VADs: thin wrappers that pass settings through and convert the output. |
+| `src/paribus/components/vad/scoring.py` | Scoring: truth and prediction as frame masks, compared frame by frame. |
 | `bench/vad.py` | The runner: reads the grid and the manifests, runs every VAD on every clip, writes the results. |
 
 ### What counts as right
@@ -231,7 +231,7 @@ loads, before any model is built.
 ### 4. Add your own VAD
 
 Your production VAD, a vendor's, or an idea of your own goes in your own file. You import
-only from `paribus.engine.features.vad`, and you do not touch its modules.
+only from `paribus.components.vad`, and you do not touch its modules.
 
 A VAD is any object with a `speech(audio)` method. It takes an `AudioData` exactly as
 the pipeline has it (any rate, any number of channels) and returns one list of sorted
@@ -247,7 +247,7 @@ import numpy as np
 from pydantic import Field
 
 from paribus.engine.audio import AudioData
-from paribus.engine.features.vad import (
+from paribus.components.vad import (
     Span,
     VadConfig,
     frames_to_spans,
@@ -366,9 +366,9 @@ How to read it for a VAD in front of an ASR:
 label, the predicted `speech` spans (a list per channel) and the clip's frame counts (`tp`, `fp`, `fn`, `tn`),
 speech ratios, duration and elapsed time. Because the predicted spans are stored, you can
 score them again with other settings (another collar, or truth with `min_gap_ms: 0`)
-using `score_clip` and `summarize` from `vad_eval`, without running any model again. It
-is also the place to find the worst clips, for example the music clips with the most
-false speech, and listen to them.
+using `score_clip` and `summarize` from `paribus.components.vad.scoring`, without
+running any model again. It is also the place to find the worst clips, for example the
+music clips with the most false speech, and listen to them.
 
 **`run.json`**: what produced the results. The grid, the absolute manifest paths, the
 number of scored and skipped records, the git commit, the versions of the packages that

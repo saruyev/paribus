@@ -13,8 +13,8 @@ pinned to one CPU thread by the package, so its speed is single-thread speed.
 import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
 
+from paribus.components.vad import SileroConfig, Span, frames_to_spans, per_channel
 from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.vad import SileroConfig, Span, frames_to_spans, per_channel
 
 
 class SileroVad:

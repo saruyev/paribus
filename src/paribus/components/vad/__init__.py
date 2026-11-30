@@ -154,7 +154,7 @@ def _silero(config: SileroConfig) -> Vad:
         ImportError: If the `silero_vad` package is not installed.
     """
     try:
-        from paribus.engine.features.silero import SileroVad
+        from paribus.components.vad.silero import SileroVad
     except ModuleNotFoundError as error:
         if error.name not in {"silero_vad", "torch"}:
             raise
@@ -172,7 +172,7 @@ def _webrtc(config: WebRtcConfig) -> Vad:
         ImportError: If the `webrtcvad` package is not installed.
     """
     try:
-        from paribus.engine.features.webrtc import WebRtcVad
+        from paribus.components.vad.webrtc import WebRtcVad
     except ModuleNotFoundError as error:
         if error.name != "webrtcvad":
             raise

@@ -11,8 +11,8 @@ from collections.abc import Sequence
 import numpy as np
 import webrtcvad
 
+from paribus.components.vad import Span, WebRtcConfig, frames_to_spans, per_channel
 from paribus.engine.audio import AudioData, Samples
-from paribus.engine.features.vad import Span, WebRtcConfig, frames_to_spans, per_channel
 
 # int16 full scale, for turning float audio in [-1, 1] into the PCM the detector reads.
 _INT16_MAX = 32767

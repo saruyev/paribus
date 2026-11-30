@@ -5,9 +5,9 @@ import pytest
 
 pytest.importorskip("webrtcvad")
 
+from paribus.components.vad import build_vad
+from paribus.components.vad.webrtc import _runs
 from paribus.engine.audio import AudioData
-from paribus.engine.features.vad import build_vad
-from paribus.engine.features.webrtc import _runs
 
 
 def test_runs_joins_adjacent_speech_frames() -> None:

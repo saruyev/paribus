@@ -2,7 +2,7 @@
 
 import pytest
 
-from paribus.engine.features.vad_eval import (
+from paribus.components.vad.scoring import (
     ClipScore,
     Scoring,
     Truth,
