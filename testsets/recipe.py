@@ -9,6 +9,7 @@ Settings that vary from clip to clip are a `Range`: a number for a fixed value, 
 """
 
 import importlib
+import math
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -578,13 +579,18 @@ def _unwrap_op(value: Any) -> Operation:
 
 
 class Condition(_Model):
-    """One way of corrupting the phrases; every condition gets the same phrases.
+    """One way of corrupting the phrases.
+
+    In a `paired` recipe every condition gets the same phrases; in a `population` recipe
+    each phrase goes to exactly one condition, `share` of them to this one.
 
     Attributes:
         name: Becomes `meta.condition` and the audio subfolder; letters, digits, `_`, `-`.
-        speech: `all` corrupts every source phrase; `none` makes clips without speech,
-            which must then start with `generate`.
+        speech: `all` corrupts the source phrases it gets; `none` makes clips without
+            speech, which must then start with `generate`.
         count: Number of clips for a `none` condition.
+        share: In a `population` recipe, the fraction of all phrases that get this
+            condition; set on every speech condition, and only there.
         languages: Only phrases in these languages get this condition (English inserted
             into English speech is no switch); all phrases when not set.
         ops: Operations applied in order.
@@ -593,6 +599,7 @@ class Condition(_Model):
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     speech: Literal["all", "none"] = "all"
     count: int | None = Field(default=None, ge=1)
+    share: float | None = Field(default=None, gt=0, le=1)
     languages: list[str] | None = Field(default=None, min_length=1)
     ops: list[Operation] = Field(default_factory=list)
 
@@ -618,6 +625,8 @@ class Condition(_Model):
             raise ValueError("generate and count are only for speech: none")
         if self.speech == "none" and self.languages is not None:
             raise ValueError("languages picks phrases, so it needs speech: all")
+        if self.speech == "none" and self.share is not None:
+            raise ValueError("share divides phrases, so it needs speech: all; use count")
         return self
 
 
@@ -627,6 +636,10 @@ class Recipe(_Model):
     Attributes:
         name: Name of the test set; becomes the output folder.
         seed: Seed of every random choice, so a recipe always builds the same clips.
+        design: `paired` gives every speech condition the same phrases, so a difference
+            between conditions comes from the condition (component benches);
+            `population` gives each phrase to exactly one condition in known shares,
+            like real traffic where a slice is part of the input (slice recovery).
         sample_rate: `native` keeps every file at its own rate, so only a `resample`
             operation changes it; a number resamples every phrase and background to it
             when they are loaded.
@@ -643,6 +656,7 @@ class Recipe(_Model):
 
     name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     seed: int
+    design: Literal["paired", "population"] = "paired"
     plugins: list[Annotated[str, Field(pattern=_MODULE)]] = Field(default_factory=list)
     sample_rate: Annotated[int, Field(gt=0)] | Literal["native"] = "native"
     channels: Literal["keep", "mono"] = "keep"
@@ -679,6 +693,21 @@ class Recipe(_Model):
                         raise ValueError(
                             f"condition {condition.name!r} uses unknown insert pool {pool!r}"
                         )
+        return self
+
+    @model_validator(mode="after")
+    def _shares_fit_design(self) -> Self:
+        """Shares belong to a population, all of its speech conditions, and add up to 1."""
+        shares = [c.share for c in self.conditions if c.speech == "all"]
+        if self.design == "paired":
+            if any(share is not None for share in shares):
+                raise ValueError("share is only for design: population")
+            return self
+        if not shares or any(share is None for share in shares):
+            raise ValueError("design: population needs a share on every speech condition")
+        total = sum(share for share in shares if share is not None)
+        if not math.isclose(total, 1.0, abs_tol=1e-9):
+            raise ValueError(f"shares of the speech conditions add up to {total:g}, not 1")
         return self
 
 

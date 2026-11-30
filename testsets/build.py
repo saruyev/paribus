@@ -8,8 +8,9 @@ license). It is built in a temporary folder next to the target and moved into pl
 the end, so an interrupted build never leaves a half-written set behind.
 
 Every clip has its own random generator seeded from (recipe seed, condition, clip
-number), so a rebuild gives byte-identical files and adding a condition changes no
-existing clip.
+number), so a rebuild gives byte-identical files. In a `paired` recipe adding a condition
+changes no existing clip; in a `population` one it re-deals the phrases
+(`testsets.population`).
 """
 
 import argparse
@@ -31,6 +32,7 @@ from paribus.engine.data import build_source
 from paribus.engine.types import MetaValue, SampleRecord
 from testsets import ops
 from testsets.ops import Clip, Samples, Span
+from testsets.population import allocate
 from testsets.recipe import (
     Background,
     Concat,
@@ -250,17 +252,25 @@ def build(recipe: Recipe, out_dir: Path, force: bool = False) -> Path:
         for name, insert in recipe.inserts.items()
     }
     run = _Build(recipe, pools, inserts)
+    dealt = _phrases_by_condition(recipe, phrases)
     records = [
         record
         for condition in recipe.conditions
-        for made in run.clips(condition, phrases)
+        for made in run.clips(condition, dealt.get(condition.name, []))
         for record in _write_clip(partial, made)
     ]
     _write_manifest(partial / "manifest.jsonl", records)
-    _write_sources(partial / "sources.json", run)
+    _write_sources(partial / "sources.json", run, records)
     shutil.rmtree(target, ignore_errors=True)
     partial.rename(target)
     return target / "manifest.jsonl"
+
+
+def _phrases_by_condition(recipe: Recipe, phrases: list[Phrase]) -> dict[str, list[Phrase]]:
+    """The phrases each speech condition corrupts: all of them, or its deal in a population."""
+    if recipe.design == "population":
+        return allocate(phrases, recipe.conditions, recipe.seed)
+    return {c.name: phrases for c in recipe.conditions if c.speech == "all"}
 
 
 def _load_phrases(recipe: Recipe) -> list[Phrase]:
@@ -822,8 +832,12 @@ def _write_manifest(path: Path, records: list[SampleRecord]) -> None:
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def _write_sources(path: Path, run: _Build) -> None:
-    """Write every input with its full config (dataset, revision) and license."""
+def _write_sources(path: Path, run: _Build, records: list[SampleRecord]) -> None:
+    """Write every input with its full config (dataset, revision) and license.
+
+    It also counts the records of each condition, which in a population is the share
+    of the input each slice really got.
+    """
     recipe = run.recipe
     inputs: list[dict[str, Any]] = [
         {"role": "speech", "source": speech.source, "take": speech.take} for speech in recipe.speech
@@ -852,7 +866,9 @@ def _write_sources(path: Path, run: _Build) -> None:
         "recipe": recipe.name,
         "seed": recipe.seed,
         "plugins": recipe.plugins,
+        "design": recipe.design,
         "inputs": inputs,
+        "records_per_condition": dict(Counter(str(r.meta["condition"]) for r in records)),
     }
     path.write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")
 

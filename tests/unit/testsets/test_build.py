@@ -43,13 +43,18 @@ def inputs(tmp_path: Path) -> Path:
 
 
 def _recipe(
-    root: Path, *conditions: dict[str, Any], take: int = 3, sample_rate: int | str = _RATE
+    root: Path,
+    *conditions: dict[str, Any],
+    take: int = 3,
+    sample_rate: int | str = _RATE,
+    design: str = "paired",
 ) -> Recipe:
-    """A recipe over the fixture folders with the given conditions."""
+    """A recipe over the fixture folders with the given conditions and design."""
     return Recipe.model_validate(
         {
             "name": "tiny",
             "seed": 7,
+            "design": design,
             "sample_rate": sample_rate,
             "speech": [
                 {
@@ -217,6 +222,23 @@ def test_sources_json_lists_inputs_with_licenses(inputs: Path, tmp_path: Path) -
     assert music["role"] == "background:music"
     assert music["clips_in_pool_by_license"] == {"CC-BY-3.0": 2}
     assert music["clips_used"] == 3
+
+
+def test_population_gives_each_phrase_to_one_condition(inputs: Path, tmp_path: Path) -> None:
+    """In a population the three phrases split 2 + 1, and sources.json says so."""
+    conditions = ({"name": "clean", "share": 0.6}, {**_MUSIC, "share": 0.4}, _ONLY_MUSIC)
+    recipe = _recipe(inputs, *conditions, design="population")
+
+    manifest = build(recipe, tmp_path / "out")
+
+    rows = _rows(manifest)
+    by_condition = {c: [r for r in rows if r["meta"]["condition"] == c] for c in ("clean", "music")}
+    assert len(by_condition["clean"]) == 2 and len(by_condition["music"]) == 1
+    sources = {r["meta"]["source_id"] for group in by_condition.values() for r in group}
+    assert len(sources) == 3
+    written = json.loads((manifest.parent / "sources.json").read_text())
+    assert written["design"] == "population"
+    assert written["records_per_condition"] == {"clean": 2, "music": 1, "only_music": 2}
 
 
 @pytest.fixture
