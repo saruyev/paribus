@@ -268,11 +268,17 @@ paribus ships no ASR model. A model is an `Asr` (`engine/features/asr.py`):
 
 ```python
 class Asr(Protocol):
-    languages: Sequence[str]           # what the model card says it knows
-    forces_language: bool              # can it be told which language to expect
+    languages: Sequence[str]  # what the model card says it knows
+    forces_language: bool  # can it be told which language to expect
+
     def transcribe(self, audio: AudioData, language: str | None = None) -> list[Transcript]: ...
-    def runtime(self) -> dict[str, str]: ...      # framework, versions, device, precision, build
-    def settings(self) -> dict[str, Any]: ...     # every setting applied, the runtime's defaults included
+
+    # framework, versions, device, precision, build
+    def runtime(self) -> dict[str, str]: ...
+
+    # every setting applied, the runtime's defaults included
+    def settings(self) -> dict[str, Any]: ...
+
     def close(self) -> None: ...
 ```
 
