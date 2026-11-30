@@ -1,0 +1,251 @@
+"""Strata: which part of the traffic a record belongs to, for sampling and splits.
+
+Real traffic depends on the customer, the region, the codec, how much speech a clip
+has; a random sample hides the strata where an estimate is badly wrong (architecture
+section 1, "What counts as evidence"). A stratum is a record's labels on a few axes, one
+label per `Stratifier`: `("customer-a", "[0.1, 0.5)")` for customer x speech-ratio bin.
+
+Axes come from YAML through a registry, like every other component: `meta` takes a
+category from `record.meta`, `bins` cuts a number (from `meta` or from computed
+features) at fixed edges. Your own axis types are registered with `register_stratifier`.
+
+Sampling and splits work on groups, not records: all records cut from one recording
+share a `group_id`, and putting them on both sides of a split would leak. A group's
+stratum is the one most of its records have; `group_strata` says when they disagree.
+"""
+
+import math
+from bisect import bisect_right
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import Any, Literal, Protocol, Self
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from paribus.engine.registry import Registry
+from paribus.engine.types import MetaValue, SampleRecord
+
+# A record's labels, one per axis, in the order the axes are configured.
+type Stratum = tuple[str, ...]
+# Computed feature values of each record, by record id, then by feature name.
+type FeatureValues = Mapping[str, Mapping[str, MetaValue]]
+
+# The label of a record that has no value on an axis. It is a stratum of its own, not a
+# dropped record: records without metadata are part of the traffic too.
+MISSING = "(missing)"
+
+
+class Stratifier(Protocol):
+    """One axis of a stratum: it gives every record a label on that axis."""
+
+    @property
+    def name(self) -> str:
+        """Return the axis name shown in reports, e.g. `customer` or `speech_ratio`."""
+        ...
+
+    def label(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> str:
+        """Return the record's label on this axis; `features` are the record's own."""
+        ...
+
+
+class StratifierConfig(BaseModel):
+    """Settings every axis has: its type. Unknown keys are an error, as everywhere."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: str
+
+
+class MetaConfig(StratifierConfig):
+    """A category taken as it is from the record's metadata.
+
+    Attributes:
+        key: The `meta` key, e.g. `customer`, `region`, `codec`.
+    """
+
+    type: Literal["meta"] = "meta"
+    key: str = Field(min_length=1)
+
+
+class BinsConfig(StratifierConfig):
+    """A number cut into bins at fixed edges.
+
+    Attributes:
+        key: The name of the value, e.g. `speech_ratio` or `duration`.
+        source: Where the value is: in computed features or in the record's `meta`.
+        edges: Strictly increasing bin edges; `[0.1, 0.5]` gives the bins `< 0.1`,
+            `[0.1, 0.5)` and `>= 0.5`.
+    """
+
+    type: Literal["bins"] = "bins"
+    key: str = Field(min_length=1)
+    source: Literal["feature", "meta"] = "feature"
+    edges: list[float] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _increasing(self) -> Self:
+        """Reject edges that are not finite and strictly increasing."""
+        if not all(math.isfinite(edge) for edge in self.edges):
+            raise ValueError(f"edges must be finite numbers, got {self.edges}")
+        if any(low >= high for low, high in pairwise(self.edges)):
+            raise ValueError(f"edges must be strictly increasing, got {self.edges}")
+        return self
+
+
+class MetaStratifier:
+    """Labels a record with its metadata value under one key, `(missing)` if absent."""
+
+    def __init__(self, config: MetaConfig) -> None:
+        """Keep the config."""
+        self.config = config
+
+    @property
+    def name(self) -> str:
+        """Return the metadata key."""
+        return self.config.key
+
+    def label(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> str:
+        """Return the metadata value as text; features are not used by this axis."""
+        value = record.meta.get(self.config.key)
+        return MISSING if value is None else str(value)
+
+
+class BinsStratifier:
+    """Labels a record with the bin its value falls in, `(missing)` if it has none."""
+
+    def __init__(self, config: BinsConfig) -> None:
+        """Keep the config and precompute the label of every bin."""
+        self.config = config
+        self._labels = _bin_labels(config.edges)
+
+    @property
+    def name(self) -> str:
+        """Return the value's name."""
+        return self.config.key
+
+    def label(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> str:
+        """Return the label of the value's bin; NaN counts as missing.
+
+        Raises:
+            ValueError: If the value is not a number (text, or a bool), which means the
+                key points at the wrong column.
+        """
+        source = features if self.config.source == "feature" else record.meta
+        value = source.get(self.config.key)
+        if value is None:
+            return MISSING
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(
+                f"record {record.id!r}: {self.config.source} {self.config.key!r} "
+                f"must be a number to be binned, got {value!r}"
+            )
+        if math.isnan(value):
+            return MISSING
+        return self._labels[bisect_right(self.config.edges, value)]
+
+
+def _bin_labels(edges: Sequence[float]) -> list[str]:
+    """Return one label per bin, the bin below the first edge first.
+
+    Bins include their lower edge, so `bisect_right(edges, value)` is the bin's index.
+    """
+    inner = [f"[{low:g}, {high:g})" for low, high in pairwise(edges)]
+    return [f"< {edges[0]:g}", *inner, f">= {edges[-1]:g}"]
+
+
+# Axis types by the `type` key of their config.
+STRATIFIERS: Registry[StratifierConfig, Stratifier] = Registry("stratifier")
+
+
+def register_stratifier[C: StratifierConfig](
+    stratifier_type: str, config_cls: type[C], factory: Callable[[C], Stratifier]
+) -> None:
+    """Make `stratifier_type` buildable by `build_stratifier`; once per type.
+
+    Raises:
+        ValueError: If `stratifier_type` is already registered.
+    """
+    STRATIFIERS.register(stratifier_type, config_cls, factory)
+
+
+def build_stratifier(raw: Mapping[str, Any]) -> Stratifier:
+    """Build an axis from its YAML settings, validated by the config class of its `type`.
+
+    Raises:
+        ValueError: If `type` is missing or not registered.
+        ValidationError: If the settings do not match the type's config.
+    """
+    return STRATIFIERS.build(raw)
+
+
+register_stratifier("meta", MetaConfig, MetaStratifier)
+register_stratifier("bins", BinsConfig, BinsStratifier)
+
+
+@dataclass(frozen=True)
+class Group:
+    """The records of one group and the stratum it is sampled in.
+
+    Attributes:
+        key: `group:<group_id>`, or `record:<id>` for a record without a group, so a
+            group id and a record id that happen to be equal never merge.
+        records: Ids of the group's records, in input order.
+        stratum: The stratum most of the records have; on a tie, the first in sort order.
+        mixed: True if the records do not all have that stratum (e.g. chunks of one
+            recording in different speech-ratio bins); reports count such groups.
+    """
+
+    key: str
+    records: tuple[str, ...]
+    stratum: Stratum
+    mixed: bool
+
+
+def group_key(record: SampleRecord) -> str:
+    """Return the key of the group a record belongs to (see `Group.key`)."""
+    return f"group:{record.group_id}" if record.group_id is not None else f"record:{record.id}"
+
+
+def group_strata(
+    records: Iterable[SampleRecord],
+    stratifiers: Sequence[Stratifier],
+    features: FeatureValues | None = None,
+) -> list[Group]:
+    """Collect records into groups and give every group its stratum.
+
+    With no stratifiers every group is in the one stratum `()`.
+
+    Args:
+        records: The records to stratify.
+        stratifiers: The axes, in the order their labels appear in a stratum.
+        features: Computed feature values by record id; a record that is not in it has
+            no features, so a feature axis labels it `(missing)`.
+
+    Raises:
+        ValueError: If two records share an id, or a binned value is not a number.
+    """
+    features = features or {}
+    members: dict[str, list[tuple[str, Stratum]]] = {}
+    seen: set[str] = set()
+    for record in records:
+        if record.id in seen:
+            raise ValueError(f"record id {record.id!r} appears twice")
+        seen.add(record.id)
+        own = features.get(record.id, {})
+        stratum = tuple(axis.label(record, own) for axis in stratifiers)
+        members.setdefault(group_key(record), []).append((record.id, stratum))
+    return [_group(key, pairs) for key, pairs in members.items()]
+
+
+def _group(key: str, pairs: Sequence[tuple[str, Stratum]]) -> Group:
+    """Build a group from its (record id, stratum) pairs, picking the majority stratum."""
+    counts = Counter(stratum for _, stratum in pairs)
+    majority = min(counts, key=lambda stratum: (-counts[stratum], stratum))
+    return Group(
+        key=key,
+        records=tuple(record_id for record_id, _ in pairs),
+        stratum=majority,
+        mixed=len(counts) > 1,
+    )
