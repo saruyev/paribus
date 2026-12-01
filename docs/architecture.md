@@ -282,7 +282,12 @@ class Asr(Protocol):
     def close(self) -> None: ...
 ```
 
-One transcript per channel; `language=None` leaves the language to the model. The full pipeline adapter (cost model, model-specific signals as `asr_model` features) is built on top of this protocol in a later task.
+One transcript per channel; `language=None` leaves the language to the model.
+
+The system under test is a **pipeline** (`components/asr/pipeline.py`): a model, what its signals mean and what it costs, built from one YAML mapping (`name`, `asr`, `cost`, `signals`). `Pipeline.transcribe(record)` returns a `Transcription`: the transcripts, the wall time and the engine's own time, the price, and the error when the model failed (section 10.2).
+
+- **Signals** (`signals.py`): a `SignalSpec` says how to read one raw signal: its level (word, segment, transcript), scale (`probability`, `logprob`, `ratio`, `value`) and whether higher is `better`, `worse` or `neutral`. Each ASR type declares the signals it gives next to its `register_asr` (`register_signals`); the pipeline's YAML adds or overrides them, and a signal nobody declared is reported, not used. A declaration is a meaning, not trust: reliability is measured against gold (section 4).
+- **Cost** (`cost.py`): `per-audio` bills the audio as hosted APIs do (unit, rounding increment, minimum and fee per request, optionally per channel); `compute` bills wall time at an hourly price. Other bills are added with `register_cost`. A failed request is priced too.
 
 - **User pipeline adapter**: the user's own pipeline, with its own preprocessing, registered as an `Asr`, so it can be the system under test.
 - **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter.

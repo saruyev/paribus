@@ -1,4 +1,6 @@
-"""What every Whisper runtime shares: Whisper's languages and its own language codes."""
+"""What every Whisper runtime shares: its languages, its language codes and its signals."""
+
+from paribus.components.asr.signals import SignalSpec
 
 # Whisper's languages as ISO 639-1 codes. Whisper writes Javanese as `jw`; `haw` and
 # `yue` have no two-letter code and are left out.
@@ -60,3 +62,46 @@ def code_for_name(name: str | None) -> str | None:
     """Return the ISO 639-1 code for a language Whisper names ("english"), else None."""
     codes = {full: code for code, full in WHISPER_LANGUAGE_NAMES.items()}
     return codes.get((name or "").strip().lower())
+
+
+# The detected language's probability, on the transcript (faster-whisper, transformers).
+LANGUAGE_PROBABILITY = SignalSpec(
+    name="language_probability",
+    level="transcript",
+    scale="probability",
+    higher_is="better",
+    means="how sure the model is of the language it detected or was told",
+)
+
+# Whisper's per-segment decoding signals, under Whisper's names. Runtimes that keep them
+# (faster-whisper, an OpenAI-style verbose_json answer) declare these.
+WHISPER_SEGMENT_SIGNALS = (
+    SignalSpec(
+        name="avg_logprob",
+        level="segment",
+        scale="logprob",
+        higher_is="better",
+        means="mean log-probability of the segment's tokens",
+    ),
+    SignalSpec(
+        name="no_speech_prob",
+        level="segment",
+        scale="probability",
+        higher_is="neutral",
+        means="the model's belief that the window holds no speech; a fault only with text",
+    ),
+    SignalSpec(
+        name="compression_ratio",
+        level="segment",
+        scale="ratio",
+        higher_is="worse",
+        means="gzip ratio of the segment's text; high means repeated text, a decoding loop",
+    ),
+    SignalSpec(
+        name="temperature",
+        level="segment",
+        scale="value",
+        higher_is="worse",
+        means="sampling temperature of the accepted decode; above 0, fallback was needed",
+    ),
+)

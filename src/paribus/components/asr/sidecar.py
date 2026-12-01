@@ -32,6 +32,8 @@ from paribus.components.asr import (
     register_asr,
     transcribe_channels,
 )
+from paribus.components.asr.signals import SignalSpec, register_signals
+from paribus.components.asr.whisper_common import WHISPER_SEGMENT_SIGNALS
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.types import TextSegment, Transcript, normalize_language
 
@@ -405,3 +407,25 @@ def load_sidecar(config: SidecarConfig) -> SidecarAsr:
 
 
 register_asr("sidecar", SidecarConfig, load_sidecar)
+# The sidecar protocol fixes these names whatever engine runs behind it: `no_speech_prob`
+# as the engine gives it, `avg_logprob` computed here from its tokens, and the timing.
+register_signals(
+    "sidecar",
+    [
+        *(s for s in WHISPER_SEGMENT_SIGNALS if s.name in {"avg_logprob", "no_speech_prob"}),
+        SignalSpec(
+            name="engine_ms",
+            level="transcript",
+            scale="value",
+            higher_is="neutral",
+            means="milliseconds the sidecar spent in the engine call, audio in memory",
+        ),
+        SignalSpec(
+            name="state_ms",
+            level="transcript",
+            scale="value",
+            higher_is="neutral",
+            means="milliseconds spent preparing the engine for this request, not in engine_ms",
+        ),
+    ],
+)

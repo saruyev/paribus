@@ -25,12 +25,13 @@ import numpy as np
 from pydantic import Field
 
 from paribus.components.asr import AsrConfig, check_language, register_asr
-from paribus.components.asr.whisper_common import code_for_name
+from paribus.components.asr.signals import register_signals
+from paribus.components.asr.whisper_common import WHISPER_SEGMENT_SIGNALS, code_for_name
 from paribus.engine.audio import AudioData, Samples, per_channel
 from paribus.engine.types import TextSegment, Transcript
 
-# The segment fields kept as signals, under the server's own names.
-_SEGMENT_SIGNALS = ("avg_logprob", "no_speech_prob", "compression_ratio", "temperature")
+# The segment fields kept as signals, under the names OpenAI's verbose_json gives them.
+_SEGMENT_SIGNALS = tuple(spec.name for spec in WHISPER_SEGMENT_SIGNALS)
 
 
 class OpenAiHttpConfig(AsrConfig):
@@ -244,3 +245,6 @@ def server_version(client: Any, base_url: str) -> str:
 
 
 register_asr("openai-http", OpenAiHttpConfig, load_openai_http)
+# The names are set by the answer format, whatever server sends them; whether a server
+# fills them with anything useful is measured, not assumed.
+register_signals("openai-http", WHISPER_SEGMENT_SIGNALS)

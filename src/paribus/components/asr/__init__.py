@@ -17,8 +17,8 @@ model and framework is its own type, and every model reports what it ran on
 (`runtime()`) and every setting it actually applied, the framework's defaults included
 (`settings()`). Without both, two runs cannot be told apart or repeated.
 
-The full pipeline adapter (cost model, model-specific signals, decoding parameters) is
-a later step; this protocol is what choosing a model needs. Models are built from YAML
+What the rest of paribus runs is a pipeline on top of this protocol (`pipeline.py`):
+the model, the meaning of its signals and its cost. Models are built from YAML
 by `build_asr`, and a new one is added with `register_asr`, never by editing this module.
 """
 
