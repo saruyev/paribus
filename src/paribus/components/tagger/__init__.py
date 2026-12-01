@@ -16,7 +16,7 @@ a new one is added with `register_tagger`, never by editing this module.
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
 import numpy as np
 import numpy.typing as npt
@@ -96,9 +96,15 @@ class TaggerConfig(BaseModel):
             what the shipped models were trained on.
         pool: How window scores become one score per channel: `max` notices a short
             jingle in a long call, `mean` says how much of the call has it.
+
+    `packages` (a class attribute) names the distributions whose upgrade can change the
+    tagger's answer, so a cached answer misses after an upgrade; a plugin's config lists
+    its own.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packages: ClassVar[tuple[str, ...]] = ()
 
     type: str
     name: str | None = None
@@ -124,6 +130,8 @@ class AstConfig(TaggerConfig):
             with the single-threaded VADs.
     """
 
+    packages: ClassVar[tuple[str, ...]] = ("transformers", "torch")
+
     type: Literal["ast"] = "ast"
     model: str = "MIT/ast-finetuned-audioset-10-10-0.4593"
     revision: str | None = None
@@ -144,6 +152,8 @@ class EfficientAtConfig(TaggerConfig):
         threads: CPU threads torch may use. One by default, so speeds compare fairly
             with the single-threaded VADs.
     """
+
+    packages: ClassVar[tuple[str, ...]] = ("torch",)
 
     type: Literal["efficientat"] = "efficientat"
     width: float = Field(default=1.0, gt=0)

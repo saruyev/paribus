@@ -48,3 +48,17 @@ def test_restored_undoes_registrations_made_inside() -> None:
 
     with pytest.raises(ValueError, match="unknown"):
         registry.build({"type": "fake"})
+
+
+def test_prepare_validates_without_building() -> None:
+    """`prepare` gives the config with defaults filled in, and builds only when asked."""
+    built: list[int] = []
+    registry: Registry[_Config, int] = Registry("widget")
+    registry.register("box", _Config, lambda config: built.append(config.size) or config.size)
+
+    prepared = registry.prepare({"type": "box"})
+
+    assert prepared.config == _Config(type="box", size=1)
+    assert built == []
+    assert prepared.build() == 1
+    assert built == [1]
