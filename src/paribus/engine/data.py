@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from paribus.engine.tracks import split_tracks
 from paribus.engine.types import MetaValue, SampleRecord, normalize_language
 
 type TimeUnit = Literal["s", "ms"]
@@ -128,6 +129,9 @@ class ManifestConfig(SourceConfig):
 class ManifestSource:
     """Reads sample records from a `.jsonl` or `.csv` manifest.
 
+    A line on a file with several audio tracks that names no track stands for one record
+    per track (see `paribus.engine.tracks.split_tracks`).
+
     JSONL holds one record per line in the full `SampleRecord` shape, including a nested
     `output` transcript. CSV is flat: the record's scalar fields as columns, metadata as
     `meta.<key>` columns, and the pipeline's output text as `output_text`; an empty cell
@@ -179,10 +183,12 @@ class ManifestSource:
                 issues.append(SourceIssue(where, _describe(error)))
                 continue
             problem = _cross_record_problem(record, line, first_line_of)
+            if problem is None:
+                parts, problem = _split_line(record, line, first_line_of)
             if problem:
                 issues.append(SourceIssue(where, problem))
                 continue
-            records.append(record)
+            records.extend(parts)
         return records, issues
 
     def _to_record(self, row: RawRow) -> SampleRecord:
@@ -223,7 +229,7 @@ class FolderConfig(SourceConfig):
 
 
 class FolderSource:
-    """Turns every audio file under a folder into a record.
+    """Turns every audio file under a folder into a record, or one per audio track.
 
     A record's id is the file's path relative to the root without its suffix
     (`calls/2026/001`): stable across runs and unique, except when two files differ only
@@ -268,6 +274,7 @@ class FolderSource:
                 break
             try:
                 record = self._to_record(path)
+                parts = split_tracks(record)
             except (ValidationError, ValueError) as error:
                 issues.append(SourceIssue(str(path), _describe(error)))
                 continue
@@ -276,7 +283,7 @@ class FolderSource:
                 issues.append(SourceIssue(str(path), message))
                 continue
             first_file_of[record.id] = path
-            records.append(record)
+            records.extend(parts)
         return records, issues
 
     def _to_record(self, path: Path) -> SampleRecord:
@@ -462,6 +469,26 @@ def _cross_record_problem(
     if not record.audio.is_file():
         return f"audio file not found: {record.audio}"
     return None
+
+
+def _split_line(
+    record: SampleRecord, line: int, first_line_of: dict[str, int]
+) -> tuple[list[SampleRecord], str | None]:
+    """Split a manifest line's record by track; return the records or what is wrong.
+
+    The ids of the records a split makes are taken in `first_line_of` like any other,
+    so `a#t1` written on another line of the manifest is reported as a duplicate.
+    """
+    try:
+        parts = split_tracks(record)
+    except ValueError as error:
+        return [], str(error)
+    if parts == [record]:
+        return parts, None
+    for part in parts:
+        if problem := _cross_record_problem(part, line, first_line_of):
+            return [], problem
+    return parts, None
 
 
 def _read_jsonl_lines(path: Path) -> Iterator[tuple[int, str]]:
