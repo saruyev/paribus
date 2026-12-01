@@ -38,8 +38,9 @@ __all__ = [
 ]
 
 # A feature's value on one row; None when it cannot be computed there (no speech to
-# divide by, a failed transcription), which is a value of its own, never a zero.
-type FeatureValue = float | int | bool | None
+# divide by, a failed transcription), which is a value of its own, never a zero. Text is
+# for categories (a codec), which slice rules compare for equality.
+type FeatureValue = float | int | bool | str | None
 
 
 class FeatureSpec(BaseModel):
@@ -48,7 +49,7 @@ class FeatureSpec(BaseModel):
     Attributes:
         name: The feature's name in `FeatureRow.values` (`speech_ratio`); unique across
             the packs of one run.
-        kind: Its type: `float`, `int` or `bool`.
+        kind: Its type: `float`, `int`, `bool`, or `str` for a category.
         unit: Its unit (`s`, `dBFS`, `LUFS`); empty for a ratio or a count.
         means: One line on what it measures and its known limits.
     """
@@ -56,7 +57,7 @@ class FeatureSpec(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    kind: Literal["float", "int", "bool"]
+    kind: Literal["float", "int", "bool", "str"]
     unit: str = ""
     means: str = Field(min_length=1)
 
@@ -132,3 +133,7 @@ def build_pack(raw: Mapping[str, Any]) -> FeaturePack:
         ValidationError: If the settings do not match the type's config.
     """
     return PACKS.build(raw)
+
+
+# Built-in packs register themselves on import, the same way a plugin's packs do.
+from paribus.engine.features import audio_pack as _audio_pack  # noqa: E402, F401
