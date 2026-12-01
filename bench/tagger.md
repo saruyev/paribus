@@ -77,8 +77,8 @@ however unlikely "Pop music" is), and the windows of a clip are pooled by `max` 
 jingle in a long call counts) or `mean` (how much of the call has it). The bench runs each
 model once, keeps the window scores, and pools them every way the grid's `pools` lists
 (default `[max, mean]`), so one tagger gives a summary row per pool. The shipped groups
-are `music` (156 classes, singing included), `noise` (313 classes: things, nature,
-animals, channel and background sounds) and `speech` (8). They are in
+are `music` (156 classes, singing included), `noise` (320 classes: things, nature,
+animals, channel and background sounds, body sounds other than the voice) and `speech` (8). They are in
 `src/paribus/components/tagger/audioset_groups.yaml`, with how they were built.
 
 Channels are never mixed. A record that names a `channel` (one side of a call in

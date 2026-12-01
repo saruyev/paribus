@@ -4,8 +4,12 @@
 # - speech: the "Speech" subtree.
 # - noise: the "Animal", "Natural sounds", "Sounds of things", "Source-ambiguous
 #   sounds" and "Channel, environment and background" subtrees, minus anything
-#   already in music, and minus "Silence"; plus crowd sounds (chatter, applause).
-# Other human sounds (laughter, cough, breathing, footsteps) are in no group.
+#   already in music, and minus "Silence"; plus crowd sounds (chatter, applause)
+#   and body sounds that are not the voice (footsteps, running, chewing, biting,
+#   stomach rumble, heartbeat, hands): the T8 run (bench.tagger_classes) found
+#   footsteps among the strongest classes on missed MUSAN noise.
+# Voice-like human sounds (laughter, cough, breathing, sigh, gasp, snort) are in no
+# group: on real recordings they come from the speaker, not the background.
 # Override `groups` in a tagger config to change any of this.
 
 music:
@@ -172,6 +176,13 @@ noise:
   - "Crowd"
   - "Hubbub, speech noise, speech babble"
   - "Children playing"
+  - "Walk, footsteps"
+  - "Run"
+  - "Chewing, mastication"
+  - "Biting"
+  - "Stomach rumble"
+  - "Heart sounds, heartbeat"
+  - "Hands"
   - "Animal"
   - "Domestic animals, pets"
   - "Dog"
