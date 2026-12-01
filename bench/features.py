@@ -152,9 +152,13 @@ def run(
     out_dir: Path,
     key: str,
 ) -> list[Outcome]:
-    """Compute every record, writing `features.jsonl` into `out_dir` as it goes."""
+    """Compute every record, writing `features.jsonl` into `out_dir` as it goes.
+
+    The file is line-buffered, so a long run shows its progress and a run that is
+    killed keeps every record it finished.
+    """
     outcomes = []
-    with (out_dir / "features.jsonl").open("w", encoding="utf-8") as out:
+    with (out_dir / "features.jsonl").open("w", encoding="utf-8", buffering=1) as out:
         for record in records:
             outcome = compute(record, runner, cache, key)
             write_outcome(outcome, out)
