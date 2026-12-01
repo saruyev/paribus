@@ -97,9 +97,9 @@ register_secret_provider("vault", VaultProvider())
 
 A component's answer for one audio file (VAD spans, tags, language scores) is kept in
 `<cache_dir>/features.sqlite`, so a re-run does not decode the audio or run the model
-again. An answer is reused only for the same audio bytes, the same channel selection and
-the same component fingerprint: its kind, every setting except the report `name`, and the
-versions of the code behind it. A changed threshold, model revision or library upgrade
+again. An answer is reused only for the same audio bytes, the same track and channel
+selection and the same component fingerprint: its kind, every setting except the report
+`name`, and the versions of the code behind it. A changed threshold, model revision or library upgrade
 recomputes; a renamed or copied file does not.
 
 ```python

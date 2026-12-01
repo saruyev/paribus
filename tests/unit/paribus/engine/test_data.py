@@ -125,6 +125,7 @@ def test_milliseconds_are_converted_to_seconds(tmp_path: Path) -> None:
         "offset": 30000,
         "speech_segments": [[0, 1500]],
         "language_spans": [[0, 1500, "fr"]],
+        "reference_segments": [{"start": 250, "end": 750, "text": "hi"}],
         "output": {
             "text": "hi",
             "segments": [
@@ -143,6 +144,7 @@ def test_milliseconds_are_converted_to_seconds(tmp_path: Path) -> None:
 
     assert record.offset == 30.0
     assert record.speech_segments == [(0.0, 1.5)]
+    assert [(s.start, s.end) for s in record.reference_segments or []] == [(0.25, 0.75)]
     assert record.language_spans == [(0.0, 1.5, "fr")]
     assert record.output is not None and record.output.segments is not None
     segment = record.output.segments[0]

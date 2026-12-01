@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from paribus.engine.tracks import split_tracks
-from paribus.engine.types import SampleRecord, Transcript
+from paribus.engine.types import SampleRecord, TextSegment, Transcript
 
 # The `write_tracks` fixture (conftest.py): writes a file with one track per entry,
 # of that many channels.
@@ -60,6 +60,7 @@ def test_an_existing_group_and_offset_are_kept(tmp_path: Path, write_tracks: Tra
         ("reference", "hello there"),
         ("output", Transcript(text="hello there")),
         ("speech_segments", [(0.0, 0.05)]),
+        ("reference_segments", [TextSegment(start=0.0, end=0.05, text="hi")]),
     ],
 )
 def test_data_for_the_whole_file_is_not_divided(
@@ -69,7 +70,7 @@ def test_data_for_the_whole_file_is_not_divided(
     path = write_tracks(tmp_path / "meeting.mkv", [1, 1])
     record = SampleRecord.model_validate({"id": "m", "audio": path, field: value})
 
-    with pytest.raises(ValueError, match=rf"has 2 audio tracks and the record sets {field}"):
+    with pytest.raises(ValueError, match=rf"has 2 audio tracks and the record sets .*{field}"):
         split_tracks(record)
 
 

@@ -146,3 +146,29 @@ def test_segment_track_is_optional_and_not_negative() -> None:
     assert TextSegment(start=0.0, end=1.0, text="hi").track is None
     with pytest.raises(ValidationError):
         TextSegment(start=0.0, end=1.0, text="hi", track=-1)
+
+
+def test_reference_is_filled_from_reference_segments() -> None:
+    """Timed gold segments give the plain reference their text, and survive a round trip."""
+    record = SampleRecord(
+        id="a",
+        audio=Path("a.wav"),
+        reference_segments=[
+            TextSegment(start=0.0, end=1.0, text="good"),
+            TextSegment(start=1.0, end=2.0, text="morning"),
+        ],
+    )
+
+    assert record.reference == "good morning"
+    assert SampleRecord.model_validate_json(record.model_dump_json()) == record
+
+
+def test_reference_that_disagrees_with_its_segments_is_rejected() -> None:
+    """One gold transcript cannot say two different things."""
+    with pytest.raises(ValidationError, match="reference differs"):
+        SampleRecord(
+            id="a",
+            audio=Path("a.wav"),
+            reference="good evening",
+            reference_segments=[TextSegment(start=0.0, end=1.0, text="good morning")],
+        )

@@ -87,13 +87,18 @@ def _check_parts(parts: Sequence[RecordPart]) -> None:
 
 
 def _segments(part: RecordPart) -> list[TextSegment]:
-    """Return a part's segments on the recording's time, labelled with their speaker."""
+    """Return a part's segments on the recording's time, labelled with their speaker.
+
+    A segment that names its channel keeps it: one transcript can hold every channel
+    of a record (a reference with per-channel segments, an output split by channel).
+    """
     found = []
     for index, transcript in enumerate(part.transcription.transcripts):
         channel = _channel(part, index)
         for segment in transcript.segments or [_whole(transcript, part.timeline)]:
             if segment.text.strip():
-                found.append(_moved(segment, part, channel))
+                own = segment.channel if segment.channel is not None else channel
+                found.append(_moved(segment, part, own))
     return found
 
 

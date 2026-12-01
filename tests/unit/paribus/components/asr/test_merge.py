@@ -185,3 +185,13 @@ def test_overlaps_pair_speakers_talking_at_once() -> None:
 def test_no_segments_no_overlaps() -> None:
     """A transcript without segments has nothing to overlap."""
     assert overlaps(Transcript(text="")) == []
+
+
+def test_a_segment_that_names_its_channel_keeps_it() -> None:
+    """One transcript holding both channels of a record keeps each segment's channel."""
+    both = _said(
+        TextSegment(start=0.0, end=1.0, text="left", channel=0),
+        TextSegment(start=1.0, end=2.0, text="right", channel=1),
+    )
+
+    assert [s.channel for s in merge_recording([_part(None, [both])]).segments or []] == [0, 1]
