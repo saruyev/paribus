@@ -207,3 +207,36 @@ class HourOfDay:
 
 register_stratifier("hour-of-day", HourConfig, HourOfDay)
 ```
+
+## ASR pipeline
+
+The system under test is a pipeline: a model, what its signals mean and what a request
+costs, built from one mapping (architecture section 10):
+
+```python
+from paribus.components.asr.pipeline import build_pipeline
+from paribus.components.asr.stored import StoredPipeline
+from paribus.store.feature_cache import FeatureCache
+
+pipeline = build_pipeline(
+    {
+        "name": "turbo",
+        "asr": {"type": "faster-whisper", "model": "large-v3-turbo", "languages": ["en"]},
+        "cost": {"type": "compute", "price_per_hour": 0.35},
+    }
+)
+with FeatureCache.open(settings) as cache:
+    run = StoredPipeline(pipeline, cache).transcription(record)
+```
+
+- `run` holds one transcript per channel, the wall and engine time, the price and the
+  error if the model failed; a failure is a result, not an exception.
+- `StoredPipeline` transcribes a record once: the next read comes from the feature cache,
+  marked `cached`, priced again by the current cost model.
+- Offline mode: `ExistingOutputs()` gives the same `Transcription` from the outputs your
+  pipeline already wrote (`record.output`), with no model run.
+- Cost models: `per-audio` (unit, rounding, minimum and fee per request, per channel)
+  and `compute` (wall time at an hourly price); your own with `register_cost`.
+- Your own pipeline, preprocessing included, is a plugin: see
+  [examples/user_pipeline](examples/user_pipeline/README.md). Plugins are imported with
+  `paribus.engine.plugins.import_plugins`.
