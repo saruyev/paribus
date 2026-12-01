@@ -73,9 +73,9 @@ def test_a_pack_type_cannot_be_registered_twice() -> None:
 
 
 def test_build_pack_names_the_known_types() -> None:
-    """An unknown type lists the registered ones."""
+    """An unknown type lists the registered ones, built-in packs included."""
     register_pack("const", _ConstConfig, _ConstPack)
-    with pytest.raises(ValueError, match="unknown feature pack type 'x', known: const"):
+    with pytest.raises(ValueError, match="unknown feature pack type 'x', known: audio, const"):
         build_pack({"type": "x"})
 
 
@@ -86,6 +86,6 @@ def test_a_spec_needs_a_snake_case_name_a_kind_and_a_meaning() -> None:
     with pytest.raises(ValidationError, match="name"):
         FeatureSpec(name="Speech Ratio", kind="float", means="x")
     with pytest.raises(ValidationError, match="kind"):
-        FeatureSpec(name="x", kind="str", means="x")  # type: ignore[arg-type]
+        FeatureSpec(name="x", kind="text", means="x")  # type: ignore[arg-type]
     with pytest.raises(ValidationError, match="means"):
         FeatureSpec(name="x", kind="float", means="")
