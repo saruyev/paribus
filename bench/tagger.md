@@ -285,6 +285,33 @@ running the models again.
 corrupted clips had no clean phrase to pair with (`unpaired`, left out rather than
 guessed), the assumption above in words, the git sha, package versions and the machine.
 
+### 6. Find out why a group is missed
+
+`bench.tagger` says how often `noise` is found; `bench.tagger_classes` says what the
+tagger heard instead. It takes the same grid and sets, runs only the baseline and the
+clips whose background belongs to `--target` (default `noise`), and adds to every tagger
+one group per model class (`class:Dog` is just `Dog`), so every class's score comes out
+of the same `window_scores`. The model is loaded twice (once to read its class names).
+
+```bash
+make bench-tagger-classes          # out: $(DATA)/bench/tagger-t0-classes
+```
+
+Each clip is judged as above, with the grid's first pool, and each class gets a
+**signal** on it: its rise over the same phrase without the background, or its score
+itself on a background-only clip.
+
+- **`classes.csv`**: per tagger and class that was among a clip's `--top` (default 3)
+  strongest signals at least once: the `group` the class is in (empty: in none),
+  `mean_signal`, and `top_in_missed` / `top_in_found`, the share of missed and found
+  clips where it was among the strongest. A class high in `top_in_missed` that is in no
+  group, or in the wrong one, is a gap in the groups.
+- **`backgrounds.csv`**: per tagger and background file: the conditions it was in, its
+  `found_rate` and its strongest classes. A file missed at every SNR that raises nothing
+  much is a problem of the test set (near-silent, or not noise), not of the tagger.
+- **`run.json`**: grid, target, pool, counts (`judged`, `unpaired`, `not_run`), code
+  and machine.
+
 ## Shipped grids
 
 - `grids/tagger-t0.yaml`: EfficientAT `mn10_as` against AST, each pooled by `max` and by
