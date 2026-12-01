@@ -64,9 +64,9 @@ Example finding:
 
 | Concept | Meaning |
 |---|---|
-| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, channel, metadata, the reference and the pipeline's output if known |
-| **Group** | the records cut from one recording (`group_id`, each with its `offset`); a recording the pipeline sends in pieces is scored and compared as a whole |
-| **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale) |
+| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, track, channel, metadata, the reference (plain or timed, `reference_segments`) and the pipeline's output if known |
+| **Group** | the records of one recording (`group_id`, each with its `offset`): the pieces a pipeline sends it in, and the tracks of a multi-track file; a recording is scored and compared as a whole |
+| **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale); in a recording's merged transcript each segment names its speaker, `(track, channel)` |
 | **Symptom** | the problem in the user's words, mapped to one or more signals |
 | **Signal** | a per-record judgement that the symptom is present, with its source and reliability (section 4) |
 | **Feature** | an interpretable value computed from an input or an output |
@@ -129,6 +129,9 @@ Rules that hold the design together:
 - **Audio passes through untouched.** Every component (VAD, tagger, LID, ASR, a fix) gets the audio as the pipeline has it: its own sample rate, all its channels. Nothing upstream resamples it or mixes it to mono, and a component hands the audio on as it got it.
 - **A component resamples its own copy.** A model that needs 16 kHz (Silero, ECAPA) or 32 kHz (EfficientAT) resamples a private copy. Resampling the same audio twice is an accepted cost; changing what the next component sees is not.
 - **Channels are never mixed.** Averaging the two sides of a call mixes two speakers. Every component answers per channel (VAD spans, tag scores, language scores, transcripts), and features keep the channel.
+- **No track is dropped.** A webm, mkv or mp4 from a meeting, streaming or browser recorder carries one audio track per participant. A record reads one track (`track`); a file with several tracks becomes one record per track in one group (`engine/tracks.py`), and reading it without naming a track is an error. The track is part of the record's identity, so of the feature cache key.
+- **Time stays the file's time.** A track can have holes (a muted participant, lost packets). The samples are the frames back to back, as any decoder gives them, so no silence is invented for a model to hallucinate on; the decoded audio's `timeline` says where each continuous piece sits in the file, from the frames' timestamps. Time in the group = `offset` + the timeline's file time for a local time.
+- **Merged back, scored per speaker.** Per-track transcripts merge into one transcript of the recording, segments in time order and labelled `(track, channel)`, overlaps listed (`components/asr/merge.py`). A recording is scored per speaker (cpWER with the speakers known) and with speakers ignored; the difference counts words heard right on the wrong track, as bleed makes them (`components/asr/recording_scoring.py`). Several speakers on one channel is diarization (section 10.4), not this.
 - **Decoding is done once**, in memory; files are never rewritten.
 
 ### 5.2 Extension points
@@ -477,7 +480,7 @@ No fixed timebox: usefulness on real data comes before dates. The task list and 
 | Fix components | public libraries/models or user-provided only |
 | Data | the user's own data for investigations; public datasets and synthetic corruption only for paribus's own tests and examples |
 | Evidence | real data decides; synthetic sets measure sensitivity to known corruption; sampling and reporting per stratum |
-| Audio | passed untouched (native rate, all channels); each component resamples its own copy; per-channel answers, never a downmix |
+| Audio | passed untouched (native rate, all channels); each component resamples its own copy; per-channel answers, never a downmix; every track read, one record per track, file time kept through a timeline instead of invented silence |
 | Extension | registries and plugins for every component kind; no user edits a paribus module |
 | ASR runtime | a grid dimension (model × runtime × settings), every setting reachable (typed fields + `options`); measured as deployed, GPU in production, no Mac-only runtimes, no wrappers that change the runtime |
 | Engines outside our environment | sidecar protocol v1 (whisper.cpp shim, NeMo, the user's own engine) |

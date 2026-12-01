@@ -138,7 +138,10 @@ class SampleRecord(_Frozen):
     inside the record stay local: time in the group = `offset` + local time.
 
     Optional fields: `language` is the expected language (ISO 639-1), `reference` a gold
-    transcript, `output` the pipeline's existing transcript (offline mode),
+    transcript, `reference_segments` the same gold transcript with times and, for a
+    record of several channels, the channel of each segment (it is what lets a
+    recording be scored per speaker; `reference` is then its text, filled in when not
+    given), `output` the pipeline's existing transcript (offline mode),
     `speech_segments` ground-truth speech spans and `language_spans` the language of each
     of them, when a clip switches language (synthetic test sets only), and `meta`
     flat user metadata that slice search can use as features. Duration, sample rate and
@@ -153,6 +156,7 @@ class SampleRecord(_Frozen):
     offset: float | None = Field(default=None, ge=0)
     language: str | None = None
     reference: str | None = None
+    reference_segments: list[TextSegment] | None = None
     output: Transcript | None = None
     speech_segments: list[tuple[float, float]] | None = None
     language_spans: list[tuple[float, float, str]] | None = None
@@ -163,6 +167,24 @@ class SampleRecord(_Frozen):
     def _language(cls, value: str | None) -> str | None:
         """Normalize the expected language with `normalize_language`."""
         return None if value is None else normalize_language(value)
+
+    @model_validator(mode="after")
+    def _reference_from_segments(self) -> Self:
+        """Fill `reference` from `reference_segments`, or check that the two agree.
+
+        One gold transcript must not say two things: a text that differs from its own
+        timed segments is rejected. A record that was dumped and read back has both,
+        equal, and passes.
+        """
+        if self.reference_segments is None:
+            return self
+        text = " ".join(segment.text for segment in self.reference_segments)
+        if self.reference is None:
+            # Frozen model: set the derived field the way pydantic itself does.
+            object.__setattr__(self, "reference", text)
+        elif self.reference != text:
+            raise ValueError("reference differs from the text of reference_segments")
+        return self
 
     @field_validator("speech_segments")
     @classmethod

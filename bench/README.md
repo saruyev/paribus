@@ -177,9 +177,11 @@ from word timestamps you trust), write a manifest for it:
 - Add `"speech_truth": "utterance_bounds"` to records whose spans only mark where talking
   starts and ends, not every pause.
 - Audio paths are relative to the manifest. Any format paribus decodes works (wav, flac,
-  mp3, ogg, opus, m4a, webm), at any rate and channel count. The VADs get the audio as it
-  is. A stereo call with one speaker per side is two records on the same file, each with
-  `"channel": 0` or `1` and its own `speech_segments`.
+  mp3, ogg, opus, m4a, webm, mkv, mp4), at any rate and channel count. The VADs get the
+  audio as it is. A stereo call with one speaker per side is two records on the same file,
+  each with `"channel": 0` or `1` and its own `speech_segments`. A file with several audio
+  tracks is one record per track, each with `"track": k` and its own truth; a line that
+  names no track is split into one record per track, and then cannot carry truth.
 
 Every manifest field is described on `SampleRecord` in `src/paribus/engine/types.py`.
 

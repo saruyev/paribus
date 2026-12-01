@@ -562,7 +562,7 @@ def _scale_times(row: RawRow, factor: float) -> RawRow:
     """Return a copy of the row with every time field multiplied by `factor`.
 
     Covers `offset`, `speech_segments`, `language_spans` and the start/end of transcript
-    segments and words.
+    segments and words, in `output` and in `reference_segments`.
     Values that are not numbers are left for validation to reject.
     """
     if factor == 1.0:
@@ -577,6 +577,10 @@ def _scale_times(row: RawRow, factor: float) -> RawRow:
     if isinstance(scaled.get("language_spans"), list):
         scaled["language_spans"] = [
             _scale_language_span(span, factor) for span in scaled["language_spans"]
+        ]
+    if isinstance(scaled.get("reference_segments"), list):
+        scaled["reference_segments"] = [
+            _scale_span(s, factor) for s in scaled["reference_segments"]
         ]
     output = scaled.get("output")
     if isinstance(output, dict) and isinstance(output.get("segments"), list):

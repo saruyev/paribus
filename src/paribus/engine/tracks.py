@@ -17,7 +17,13 @@ from paribus.engine.types import SampleRecord
 # Record fields that hold one value for the whole file or times local to one track's
 # audio. There is no way to know how they divide between tracks, so a record that sets
 # any of them must name its track instead of being split.
-_WHOLE_FILE_FIELDS = ("output", "reference", "speech_segments", "language_spans")
+_WHOLE_FILE_FIELDS = (
+    "output",
+    "reference",
+    "reference_segments",
+    "speech_segments",
+    "language_spans",
+)
 
 
 def split_tracks(record: SampleRecord) -> list[SampleRecord]:
