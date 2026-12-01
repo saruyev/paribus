@@ -1,7 +1,8 @@
 """Tests for paribus.engine.data."""
 
 import json
-from collections.abc import Iterator
+import wave
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -22,13 +23,25 @@ from paribus.engine.data import (
 )
 from paribus.engine.types import SampleRecord
 
+# The `write_tracks` fixture (conftest.py): writes a file with one track per entry,
+# of that many channels.
+type TrackWriter = Callable[[Path, list[int]], Path]
+
 
 def _audio(folder: Path, *names: str) -> None:
-    """Create empty placeholder audio files; only their existence is checked here."""
+    """Create tiny one-track wav files: sources open each file's header to count tracks.
+
+    The content is a wav whatever the name's suffix; the header is read by content, so
+    `a.mp3` holding a wav still opens.
+    """
     for name in names:
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(bytes(320))
 
 
 def _jsonl(path: Path, *rows: dict[str, object] | str) -> Path:
@@ -62,9 +75,8 @@ def test_name_defaults_to_file_stem(tmp_path: Path) -> None:
 
 def test_jsonl_records_come_out_in_order_with_resolved_paths(tmp_path: Path) -> None:
     """Relative audio paths resolve against the manifest folder; absolute ones are kept."""
-    _audio(tmp_path, "a/1.wav")
+    _audio(tmp_path, "a/1.wav", "elsewhere.wav")
     absolute = tmp_path / "elsewhere.wav"
-    absolute.touch()
     manifest = _jsonl(
         tmp_path / "m.jsonl",
         {"id": "1", "audio": "a/1.wav", "language": "en"},
@@ -453,3 +465,68 @@ def test_register_source_adds_custom_type() -> None:
     source = build_source({"type": "list", "license": "private", "ids": ["a", "b"]})
 
     assert [record.id for record in source.records()] == ["a", "b"]
+
+
+def test_a_multi_track_manifest_line_becomes_one_record_per_track(
+    tmp_path: Path, write_tracks: TrackWriter
+) -> None:
+    """A line on a two-track file yields both tracks, in the line's group, in order."""
+    write_tracks(tmp_path / "meeting.mkv", [1, 1])
+    _audio(tmp_path, "solo.wav")
+    manifest = _jsonl(
+        tmp_path / "m.jsonl",
+        {"id": "meeting", "audio": "meeting.mkv"},
+        {"id": "solo", "audio": "solo.wav"},
+    )
+
+    records = list(_source(manifest).records())
+
+    assert [(r.id, r.track, r.group_id) for r in records] == [
+        ("meeting#t0", 0, "meeting"),
+        ("meeting#t1", 1, "meeting"),
+        ("solo", None, None),
+    ]
+
+
+def test_a_split_id_written_again_is_a_duplicate(tmp_path: Path, write_tracks: TrackWriter) -> None:
+    """`meeting#t1` on its own line clashes with the record the split made."""
+    write_tracks(tmp_path / "meeting.mkv", [1, 1])
+    manifest = _jsonl(
+        tmp_path / "m.jsonl",
+        {"id": "meeting", "audio": "meeting.mkv"},
+        {"id": "meeting#t1", "audio": "meeting.mkv", "track": 1},
+    )
+
+    with pytest.raises(SourceError) as error:
+        list(_source(manifest).records())
+
+    assert _issues(error) == [(2, "duplicate id 'meeting#t1', first on line 1")]
+
+
+def test_a_multi_track_line_with_a_reference_is_an_issue(
+    tmp_path: Path, write_tracks: TrackWriter
+) -> None:
+    """A reference for the whole file cannot be divided between tracks: reported, not guessed."""
+    write_tracks(tmp_path / "meeting.mkv", [1, 1])
+    manifest = _jsonl(
+        tmp_path / "m.jsonl", {"id": "meeting", "audio": "meeting.mkv", "reference": "hi"}
+    )
+
+    with pytest.raises(SourceError) as error:
+        list(_source(manifest).records())
+
+    [(line, message)] = _issues(error)
+    assert line == 1
+    assert "has 2 audio tracks and the record sets reference" in message
+
+
+def test_folder_splits_a_multi_track_file(tmp_path: Path, write_tracks: TrackWriter) -> None:
+    """An mkv with a track per participant in a folder yields a record per track."""
+    write_tracks(tmp_path / "meeting.mkv", [1, 2])
+
+    records = list(_folder(tmp_path).records())
+
+    assert [(r.id, r.track, r.group_id) for r in records] == [
+        ("meeting#t0", 0, "meeting"),
+        ("meeting#t1", 1, "meeting"),
+    ]
