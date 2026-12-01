@@ -83,14 +83,17 @@ class TextSegment(_Frozen):
     """A stretch of recognized text, optionally with its words and per-segment signals.
 
     `channel` says which audio channel the segment came from when one record covers
-    several channels. Words are nested here; a model that returns only words gets them
-    wrapped into one segment by its adapter. Segments are not required to be sorted:
-    in multichannel output, segments of different channels interleave.
+    several channels, and `track` which audio track, in a transcript merged from the
+    tracks of one recording; together they name the speaker. Words are nested here; a
+    model that returns only words gets them wrapped into one segment by its adapter.
+    Segments are not required to be sorted: in multichannel output, segments of
+    different channels interleave.
     """
 
     start: float
     end: float
     text: str
+    track: int | None = Field(default=None, ge=0)
     channel: int | None = Field(default=None, ge=0)
     words: list[Word] | None = None
     signals: Signals = Field(default_factory=dict)

@@ -139,3 +139,10 @@ def test_language_spans_are_checked_and_normalized() -> None:
         SampleRecord(id="a", audio=Path("a.wav"), language_spans=[(-1.0, 1.0, "en")])
     with pytest.raises(ValidationError, match="ISO 639-1"):
         SampleRecord(id="a", audio=Path("a.wav"), language_spans=[(0.0, 1.0, "eng")])
+
+
+def test_segment_track_is_optional_and_not_negative() -> None:
+    """A segment names its track only in a merged transcript; indices start at 0."""
+    assert TextSegment(start=0.0, end=1.0, text="hi").track is None
+    with pytest.raises(ValidationError):
+        TextSegment(start=0.0, end=1.0, text="hi", track=-1)

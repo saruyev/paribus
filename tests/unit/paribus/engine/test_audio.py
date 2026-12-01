@@ -13,6 +13,7 @@ from paribus.engine.audio import (
     Piece,
     TrackInfo,
     audio_hash,
+    file_time,
     load_audio,
     probe_tracks,
     windows,
@@ -282,3 +283,31 @@ def test_resampling_keeps_the_timeline(tmp_path: Path) -> None:
 
     assert audio.samples.shape == (1, 2 * 8000)
     assert [piece.file_start for piece in audio.timeline] == [0.0, 3.0]
+
+
+def test_file_time_moves_by_the_piece_the_time_is_in() -> None:
+    """Before the hole times stay; after it they move by the hole's length."""
+    timeline = (Piece(0.0, 0.0, 1.0), Piece(1.0, 3.0, 1.0))
+
+    assert file_time(timeline, 0.5) == 0.5
+    assert file_time(timeline, 1.5) == 3.5
+
+
+def test_file_time_on_a_seam_depends_on_the_side() -> None:
+    """A start on the seam is after the hole; an end on it is before."""
+    timeline = (Piece(0.0, 0.0, 1.0), Piece(1.0, 3.0, 1.0))
+
+    assert file_time(timeline, 1.0) == 3.0
+    assert file_time(timeline, 1.0, end=True) == 1.0
+
+
+def test_file_time_outside_the_pieces_uses_the_nearest() -> None:
+    """A model's word that overruns the audio moves with the last piece."""
+    timeline = (Piece(0.0, 2.0, 1.0),)
+
+    assert file_time(timeline, 1.2) == pytest.approx(3.2)
+
+
+def test_file_time_without_a_timeline_is_local_time() -> None:
+    """Audio built in memory has no file: its times are its own."""
+    assert file_time((), 1.5) == 1.5
