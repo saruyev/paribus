@@ -136,17 +136,26 @@ def _level_values(levels: ChannelLevels) -> dict[str, FeatureValue]:
 def speech_values(spans: Sequence[Span], duration: float) -> dict[str, FeatureValue]:
     """Return speech ratio, span count and longest gap of one channel's VAD spans.
 
-    Spans are clipped to the audio first: a VAD pads its spans and may run a few
-    milliseconds past the end. The ratio of empty audio is None, not zero.
+    Spans are clipped to the audio first (`clip_spans`). The ratio of empty audio is
+    None, not zero.
     """
-    clipped = [(max(0.0, start), min(duration, end)) for start, end in spans]
-    clipped = [(start, end) for start, end in clipped if end > start]
+    clipped = clip_spans(spans, duration)
     speech = sum(end - start for start, end in clipped)
     return {
         "speech_ratio": speech / duration if duration > 0 else None,
         "speech_segments": len(clipped),
         "longest_gap_s": longest_gap(clipped, duration),
     }
+
+
+def clip_spans(spans: Sequence[Span], duration: float) -> list[Span]:
+    """Return the spans cut to `[0, duration]`, dropping any left empty.
+
+    A VAD pads its spans and may run a few milliseconds past either end of the audio;
+    seconds of speech must not exceed seconds of audio.
+    """
+    clipped = [(max(0.0, start), min(duration, end)) for start, end in spans]
+    return [(start, end) for start, end in clipped if end > start]
 
 
 def longest_gap(spans: Sequence[Span], duration: float) -> float:

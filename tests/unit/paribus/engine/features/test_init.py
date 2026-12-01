@@ -75,7 +75,9 @@ def test_a_pack_type_cannot_be_registered_twice() -> None:
 def test_build_pack_names_the_known_types() -> None:
     """An unknown type lists the registered ones, built-in packs included."""
     register_pack("const", _ConstConfig, _ConstPack)
-    with pytest.raises(ValueError, match="unknown feature pack type 'x', known: audio, const"):
+    with pytest.raises(
+        ValueError, match="unknown feature pack type 'x', known: asr_output, audio, const"
+    ):
         build_pack({"type": "x"})
 
 
