@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: 2026-11-30. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). The engine, the agent and the CLI are not built yet.
+Status: 2026-12-01. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the first feature packs (`audio`, `asr_output`) are built; signals, slices, experiments, the agent and the CLI are not yet.
 
 ---
 
@@ -158,7 +158,7 @@ Feature extractors use public models and libraries only. Each was chosen on its 
 | Audio tagger | **EfficientAT mn10** for music; AST as the fallback | Finds added music even at SNR 20 and is much faster than AST. Both are weak on noise, so noise comes from the SNR estimate, not the tagger, until a follow-up shows otherwise ([tagger](../bench/tagger.md)) |
 | Language ID | **SpeechBrain ECAPA VoxLingua107**, 5 s windows, `log_mean` pooling, restricted to the languages the pipeline expects; 3 s windows to find a switch inside a clip | The closed list is worth the most (open mode errs into tail languages). Under 3 s of speech the answer is not trusted ([lid](../bench/lid.md)) |
 
-The pins (model revisions, licenses, settings) live in the shipped grids in `bench/grids/` today; `config/features/*.yaml` takes them over when the feature packs are built. Features are cached by content hash, so re-running an investigation does not recompute them.
+Built so far (`engine/features/`): the packs `audio` (everything above but SNR, language and the duplicate fingerprint) and `asr_output` (all but non-speech-text ratio and text vs spoken language); the rest and `asr_model` come next. A pack answers per channel, one row per channel of the audio, or one row about all channels when a transcript does not say which channel spoke; a failed transcription is a row with `failed` set, not a gap. Every pack of a run shares one VAD and one tagger (`config/features/default.yaml` names them and the packs), so speech ratio and words per second of speech use the same speech; a `RecordContext` decodes a record at most once and asks each component at most once. What is expensive (VAD spans, tagger scores, level statistics, transcripts) is cached by content hash with a fingerprint of the component's settings and package versions, so re-running an investigation does not recompute it; the derived numbers are recomputed, which costs microseconds. A new pack is a class plus `register_pack`. Loudness is BS.1770 integrated loudness from `pyloudnorm` (the `features` extra). `bench/features.md` runs the packs over a test set.
 
 ---
 
@@ -411,7 +411,7 @@ paribus/
   src/paribus/
     agent/        graph.py  state.py  guards.py  prompts/
     engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
-                  features/  (feature packs; empty today)
+                  features/  (feature packs: audio, asr_output; context.py, runner.py)
                   signals.py  slices.py  impact.py  experiments.py  verifier.py
     components/   vad/  tagger/  lid/  asr/  (each: protocol and registry in __init__.py,
                   the built-in runtimes, scoring.py for its benchmark)

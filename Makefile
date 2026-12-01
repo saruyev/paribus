@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid bench-asr whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid bench-asr features whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -48,6 +48,9 @@ LID_SETS ?= t0-lid
 LID_GRID ?= bench/grids/lid-t0.yaml
 ASR_SETS ?= t0-lid t0-components t0-long
 ASR_GRID ?= bench/grids/asr-t0.yaml
+FEATURES_SET ?= t3-population
+FEATURES ?= config/features/default.yaml
+FEATURES_ASR ?= bench/grids/features-asr-cpu.yaml
 FORCE ?=
 
 testsets:
@@ -70,6 +73,12 @@ bench-lid:
 bench-asr:
 	uv run python -m bench.asr $(foreach set,$(ASR_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
 		--grid $(ASR_GRID) --out $(DATA)/bench/$(basename $(notdir $(ASR_GRID)))
+
+# Feature packs over one built set, transcripts from FEATURES_ASR (stored in the cache);
+# run it twice to see what a re-run costs.
+features:
+	uv run python -m bench.features --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
+		--features $(FEATURES) --pipeline $(FEATURES_ASR) --out $(DATA)/bench/features-$(FEATURES_SET)
 
 demo:
 	uv run paribus demo

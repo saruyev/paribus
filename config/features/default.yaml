@@ -1,0 +1,10 @@
+# The default features config: the components chosen in T0 (docs/architecture.md,
+# section 6) and the Stage 1 packs. Every pack shares this VAD and this tagger, so
+# speech ratio and words per second of speech are measured on the same speech.
+vad:
+  type: silero          # Silero v6, threshold 0.5 (the default for measuring, not trimming)
+tagger:
+  type: efficientat     # mn10, weights pinned by sha256 in its config; max over 10 s windows
+packs:
+  - {type: audio}
+  - {type: asr_output, repetition_n: 3}

@@ -1,0 +1,5 @@
+# The pipeline whose transcripts the `asr_output` pack measures on a test set without
+# outputs of its own (T3): a CPU model a laptop runs in reasonable time. Its runs are
+# stored in the feature cache and read back on every later run.
+name: fw-small-cpu
+asr: {type: faster-whisper, model: small, compute_type: int8}
