@@ -133,7 +133,7 @@ Rules that hold the design together:
 
 ### 5.2 Extension points
 
-Every component kind has a registry: `register_vad`, `register_tagger`, `register_lid`, `register_asr` (and `register_family` for prompted transformers models), `register_source` for data, `register_op` for test-set operations. A user adds their own model, source or operation from a module of their own, named in the config (`plugins:`); nobody edits a paribus module to customize it. Built-in components are registered the same way.
+Every component kind has a registry: `register_vad`, `register_tagger`, `register_lid`, `register_asr` (and `register_family` for prompted transformers models), `register_source` for data, `register_op` for test-set operations. A user adds their own model, source or operation from a module of their own, named in the config (`plugins:`) and imported by `engine/plugins.py` (next to the config file too, so it needs no packaging); nobody edits a paribus module to customize it. Built-in components are registered the same way.
 
 ---
 
@@ -289,7 +289,7 @@ The system under test is a **pipeline** (`components/asr/pipeline.py`): a model,
 - **Signals** (`signals.py`): a `SignalSpec` says how to read one raw signal: its level (word, segment, transcript), scale (`probability`, `logprob`, `ratio`, `value`) and whether higher is `better`, `worse` or `neutral`. Each ASR type declares the signals it gives next to its `register_asr` (`register_signals`); the pipeline's YAML adds or overrides them, and a signal nobody declared is reported, not used. A declaration is a meaning, not trust: reliability is measured against gold (section 4).
 - **Cost** (`cost.py`): `per-audio` bills the audio as hosted APIs do (unit, rounding increment, minimum and fee per request, optionally per channel); `compute` bills wall time at an hourly price. Other bills are added with `register_cost`. A failed request is priced too.
 
-- **User pipeline adapter**: the user's own pipeline, with its own preprocessing, registered as an `Asr`, so it can be the system under test.
+- **User pipeline**: the user's own pipeline, with its own preprocessing, registered as an ASR type from a plugin, so it can be the system under test; [examples/user_pipeline](../examples/user_pipeline/README.md) puts per-channel peak normalization in front of any registered model. A service is reached with `openai-http` or a sidecar instead.
 - **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter. Both are a `TranscriptSource` (`sources.py`): `ExistingOutputs` reads `record.output`, split by the channel its segments name, or kept as one transcript for all channels marked `per_channel=False` when they name none; such outputs carry no time and no price, since paribus did not measure them.
 - **Stored runs** (`stored.py`): `StoredPipeline` keeps each successful run in the feature cache, keyed by the audio, the ASR settings, the language the model was told and `runtime()` (unstable entries such as a log path left out). The price is not stored but computed on read, so a new tariff needs no new transcription; a failed run is not stored.
 
@@ -425,7 +425,7 @@ paribus/
   bench/          component benchmarks and their grids
   sidecars/       sdk/ (paribus-sidecar, no dependencies)  nemo/ (own pyproject and lock)
   native/         whisper_shim/ (C++ whisper.cpp sidecar, built from the user's checkout)
-  examples/       demo dataset manifest + recorded session
+  examples/       user_pipeline/ (a plugin pipeline); demo dataset manifest + recorded session (planned)
   cassettes/
   docs/           architecture.md  sidecar-protocol.md  sessions/ (annotated example investigations)
   tests/          unit/paribus/<package>/test_<file>.py  integration/

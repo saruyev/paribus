@@ -1,0 +1,28 @@
+# The example user pipeline as paribus builds it: `plugins` are imported first (from this
+# folder too), then `pipeline` goes to `build_pipeline`.
+plugins: [my_pipeline]
+
+pipeline:
+  name: normalized-turbo
+  asr:
+    type: my-pipeline
+    languages: [en, es]          # what this pipeline serves
+    target_peak: 0.9
+    inner:
+      type: faster-whisper
+      model: large-v3-turbo
+      languages: [en, es]
+      device: cuda
+      compute_type: float16
+  cost:
+    type: compute
+    price_per_hour: 0.35         # what one GPU hour costs you
+  # Signals are looked up by the outer type, `my-pipeline`, which declares none: declare
+  # the inner model's here, as faster-whisper names them.
+  signals:
+    - {name: avg_logprob, level: segment, scale: logprob, higher_is: better}
+    - {name: no_speech_prob, level: segment, scale: probability, higher_is: neutral}
+    - {name: compression_ratio, level: segment, scale: ratio, higher_is: worse}
+    - {name: temperature, level: segment, scale: value, higher_is: worse}
+    - {name: probability, level: word, scale: probability, higher_is: better}
+    - {name: language_probability, level: transcript, scale: probability, higher_is: better}

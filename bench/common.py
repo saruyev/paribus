@@ -1,15 +1,13 @@
-"""What every component benchmark does the same way: plugins, records, labels, run info.
+"""What every component benchmark does the same way: records, labels, run info.
 
 The VAD and tagger benchmarks differ in what they run and how they score it; reading a
-grid's plugins, reading a test set, keeping labels unique and recording what was run
-are the same, and live here.
+test set, keeping labels unique and recording what was run are the same, and live
+here. Plugins are imported with `paribus.engine.plugins`, as paribus itself does.
 """
 
 import csv
-import importlib
 import platform
 import subprocess
-import sys
 from collections.abc import Iterable, Iterator, Sequence
 from importlib import metadata
 from pathlib import Path
@@ -17,31 +15,6 @@ from typing import Any
 
 from paribus.engine.data import build_source
 from paribus.engine.types import SampleRecord
-
-# A dotted Python module name, as a grid's `plugins` lists them.
-MODULE = r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$"
-
-
-def import_plugins(names: Iterable[str], folder: Path) -> None:
-    """Import each module, looking in `folder` too, so the components they register exist.
-
-    Raises:
-        ImportError: If a module is not found; an import failing inside it is raised as it is.
-    """
-    sys.path.insert(0, str(folder))
-    try:
-        for name in names:
-            try:
-                importlib.import_module(name)
-            except ModuleNotFoundError as error:
-                missing = error.name or ""
-                if name != missing and not name.startswith(missing + "."):
-                    raise
-                raise ImportError(
-                    f"grid plugin {name!r} not found on sys.path or in {folder}"
-                ) from error
-    finally:
-        sys.path.remove(str(folder))
 
 
 def read_records(manifest: Path) -> Iterator[SampleRecord]:

@@ -25,7 +25,7 @@ from typing import Annotated, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
+from bench.common import cell, read_records, repeated, run_info, write_csv
 from paribus.components.vad import Span, Vad, VadConfig, build_vad, union
 from paribus.components.vad.scoring import (
     ClipScore,
@@ -36,6 +36,7 @@ from paribus.components.vad.scoring import (
     summarize,
 )
 from paribus.engine.audio import load_audio
+from paribus.engine.plugins import PLUGIN_MODULE, import_plugins
 from paribus.engine.types import SampleRecord
 
 # Packages whose versions decide the results, recorded in run.json.
@@ -63,7 +64,7 @@ class Grid(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    plugins: list[Annotated[str, Field(pattern=MODULE)]] = Field(default_factory=list)
+    plugins: list[Annotated[str, Field(pattern=PLUGIN_MODULE)]] = Field(default_factory=list)
     scoring: ScoringConfig = ScoringConfig()
     vads: list[dict[str, Any]] = Field(min_length=1)
 

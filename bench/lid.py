@@ -34,7 +34,7 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
+from bench.common import cell, read_records, repeated, run_info, write_csv
 from paribus.components.lid import LangScores, LanguageId, LidConfig, build_lid
 from paribus.components.lid.scoring import (
     ClipResult,
@@ -45,6 +45,7 @@ from paribus.components.lid.scoring import (
     summarize,
 )
 from paribus.engine.audio import load_audio
+from paribus.engine.plugins import PLUGIN_MODULE, import_plugins
 from paribus.engine.types import SampleRecord
 
 # Packages whose versions decide the results, recorded in run.json.
@@ -85,7 +86,7 @@ class Grid(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    plugins: list[Annotated[str, Field(pattern=MODULE)]] = Field(default_factory=list)
+    plugins: list[Annotated[str, Field(pattern=PLUGIN_MODULE)]] = Field(default_factory=list)
     allowed: list[str] | None = Field(default=None, min_length=1)
     scoring: ScoringConfig = ScoringConfig()
     pools: list[Literal["mean", "log_mean"]] = Field(default=["mean", "log_mean"], min_length=1)
