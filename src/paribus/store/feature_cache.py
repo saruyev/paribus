@@ -2,19 +2,21 @@
 
 A cached value is exactly what a component (VAD, tagger, language ID, ...) returned for
 one record's audio: a list with one entry per channel. It is found again by a key of
-three parts:
+four parts:
 
 - the audio: `audio_hash`, the sha256 of the file's bytes, so a renamed or copied file
   still hits and an edited one misses;
-- the channel selection: the record's `channel`, or `ALL_CHANNELS` for the whole file;
+- the track: the record's `track`, 0 for a file's only track;
+- the channel selection: the record's `channel`, or `ALL_CHANNELS` for the whole track;
 - the component's `Fingerprint`: its kind, every setting that can change its answer and
   the versions of the code that computes it. A changed threshold, model revision or
   library upgrade is a different fingerprint, so it misses instead of returning a stale
   answer.
 
 Entries live in one SQLite file, `<cache_dir>/features.sqlite`. It is a cache, not data:
-deleting it only costs recomputation, and a file written by another schema version is
-emptied rather than migrated.
+deleting it only costs recomputation. A file of the previous schema version is migrated,
+because some answers (a transcription on a GPU) are expensive to recompute; a file of
+any other version is emptied.
 """
 
 import hashlib
@@ -45,8 +47,13 @@ _LABEL_FIELDS = frozenset({"name"})
 # The cache file's name under `AppSettings.cache_dir`.
 CACHE_FILE = "features.sqlite"
 
-# Bumped when the tables below change; a file with another version is emptied on open.
-_SCHEMA_VERSION = 1
+# The track of a record that names none: the file's only audio track. Version 1 always
+# decoded the first audio stream, so its entries are track 0 too.
+ONLY_TRACK = 0
+
+# Bumped when the tables below change. A file of version 1 is migrated on open
+# (`_migrate_from_1`); a file of any other version is emptied.
+_SCHEMA_VERSION = 2
 
 # `fingerprints` says what each digest stands for, so a human can read the cache.
 # `features` holds the answers as JSON, one row per key.
@@ -62,11 +69,12 @@ CREATE TABLE fingerprints (
     """
 CREATE TABLE features (
     audio       TEXT    NOT NULL,
+    track       INTEGER NOT NULL,
     channel     INTEGER NOT NULL,
     fingerprint TEXT    NOT NULL REFERENCES fingerprints (digest),
     value       TEXT    NOT NULL,
     created     TEXT    NOT NULL,
-    PRIMARY KEY (audio, channel, fingerprint)
+    PRIMARY KEY (audio, track, channel, fingerprint)
 ) WITHOUT ROWID
 """,
 )
@@ -134,11 +142,13 @@ class CacheKey:
 
     Attributes:
         audio: sha256 of the audio file's bytes.
+        track: The record's track, or `ONLY_TRACK`.
         channel: The record's channel, or `ALL_CHANNELS`.
         fingerprint: The component that answered.
     """
 
     audio: str
+    track: int
     channel: int
     fingerprint: Fingerprint
 
@@ -149,9 +159,14 @@ class CacheKey:
         Only the file's bytes are hashed, so a hit costs one read of the file and no
         decoding. A record on one channel and a record on the whole file do not share
         entries: telling them apart would need the channel count, which needs decoding.
+        A record without a track is on the file's only track, so it shares entries with
+        a record on track 0 of the same file.
         """
+        track = ONLY_TRACK if record.track is None else record.track
         channel = ALL_CHANNELS if record.channel is None else record.channel
-        return cls(audio=audio_hash(record.audio), channel=channel, fingerprint=fingerprint)
+        return cls(
+            audio=audio_hash(record.audio), track=track, channel=channel, fingerprint=fingerprint
+        )
 
 
 class FeatureCache:
@@ -165,7 +180,8 @@ class FeatureCache:
     def __init__(self, path: Path) -> None:
         """Open the cache at `path`, creating it and its folder when missing.
 
-        A file left by another schema version is emptied: entries are only a cache.
+        A file of the previous schema version is migrated; one left by any other
+        version is emptied: entries are only a cache.
         """
         path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(path, autocommit=True)
@@ -185,8 +201,9 @@ class FeatureCache:
                 component changed its output without bumping its `feature` version.
         """
         row = self._db.execute(
-            "SELECT value FROM features WHERE audio = ? AND channel = ? AND fingerprint = ?",
-            (key.audio, key.channel, key.fingerprint.digest),
+            "SELECT value FROM features"
+            " WHERE audio = ? AND track = ? AND channel = ? AND fingerprint = ?",
+            (key.audio, key.track, key.channel, key.fingerprint.digest),
         ).fetchone()
         return None if row is None else adapter.validate_json(row[0])
 
@@ -200,9 +217,10 @@ class FeatureCache:
                 (key.fingerprint.digest, key.fingerprint.kind, settings, versions),
             )
             self._db.execute(
-                "INSERT OR REPLACE INTO features VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO features VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     key.audio,
+                    key.track,
                     key.channel,
                     key.fingerprint.digest,
                     adapter.dump_json(value).decode(),
@@ -251,7 +269,7 @@ def _transaction(db: sqlite3.Connection, mode: str = "DEFERRED") -> Iterator[Non
 
 
 def _ensure_schema(db: sqlite3.Connection) -> None:
-    """Create the tables in a new file, or recreate them in a file of another version.
+    """Bring the file to the current schema: create, migrate from version 1, or recreate.
 
     The version is read again under the write lock: two processes opening a new file
     at once must not both create the tables, or one drop what the other just wrote.
@@ -259,13 +277,38 @@ def _ensure_schema(db: sqlite3.Connection) -> None:
     if _schema_version(db) == _SCHEMA_VERSION:
         return
     with _transaction(db, "IMMEDIATE"):
-        if _schema_version(db) == _SCHEMA_VERSION:
+        current = _schema_version(db)
+        if current == _SCHEMA_VERSION:
             return
-        db.execute("DROP TABLE IF EXISTS features")
-        db.execute("DROP TABLE IF EXISTS fingerprints")
-        for statement in _SCHEMA:
-            db.execute(statement)
+        if current == 1:
+            _migrate_from_1(db)
+        else:
+            _recreate(db)
         db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+
+
+def _recreate(db: sqlite3.Connection) -> None:
+    """Drop whatever tables the file has and create the current ones, empty."""
+    db.execute("DROP TABLE IF EXISTS features")
+    db.execute("DROP TABLE IF EXISTS fingerprints")
+    for statement in _SCHEMA:
+        db.execute(statement)
+
+
+def _migrate_from_1(db: sqlite3.Connection) -> None:
+    """Add the track to every entry of a version 1 file, keeping the entries.
+
+    Version 1 decoded only the first audio stream of a file, so each of its entries is
+    an answer for track 0. SQLite cannot change a primary key in place, so the table is
+    copied into the new layout. `fingerprints` did not change and stays as it is.
+    """
+    db.execute("ALTER TABLE features RENAME TO features_v1")
+    db.execute(_SCHEMA[1])
+    db.execute(
+        "INSERT INTO features (audio, track, channel, fingerprint, value, created)"
+        f" SELECT audio, {ONLY_TRACK}, channel, fingerprint, value, created FROM features_v1"
+    )
+    db.execute("DROP TABLE features_v1")
 
 
 def _schema_version(db: sqlite3.Connection) -> int:
