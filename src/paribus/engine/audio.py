@@ -16,7 +16,7 @@ time is lost.
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -115,6 +115,26 @@ class AudioData:
         phone call mixes two speakers, which some features want and others must avoid.
         """
         return self.samples.mean(axis=0, dtype=np.float32)
+
+
+def file_time(timeline: Sequence[Piece], local: float, *, end: bool = False) -> float:
+    """Return where a local time of decoded audio sits in the file.
+
+    The time is moved by the offset of the piece it falls in. A time exactly where one
+    piece ends and the next starts belongs to the next piece, unless `end` is set: the
+    end of a segment that stops at a hole is where the audio stopped, not after the
+    hole. A time before the first piece or after the last is moved with the nearest one.
+    An empty timeline (audio built in memory) leaves the time as it is.
+    """
+    if not timeline:
+        return local
+    chosen = timeline[0]
+    for piece in timeline:
+        if local > piece.local_start or (local == piece.local_start and not end):
+            chosen = piece
+        else:
+            break
+    return chosen.file_start + (local - chosen.local_start)
 
 
 def per_channel[T](audio: AudioData, sample_rate: int, run: Callable[[Samples], T]) -> list[T]:
