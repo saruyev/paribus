@@ -290,7 +290,8 @@ The system under test is a **pipeline** (`components/asr/pipeline.py`): a model,
 - **Cost** (`cost.py`): `per-audio` bills the audio as hosted APIs do (unit, rounding increment, minimum and fee per request, optionally per channel); `compute` bills wall time at an hourly price. Other bills are added with `register_cost`. A failed request is priced too.
 
 - **User pipeline adapter**: the user's own pipeline, with its own preprocessing, registered as an `Asr`, so it can be the system under test.
-- **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter.
+- **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter. Both are a `TranscriptSource` (`sources.py`): `ExistingOutputs` reads `record.output`, split by the channel its segments name, or kept as one transcript for all channels marked `per_channel=False` when they name none; such outputs carry no time and no price, since paribus did not measure them.
+- **Stored runs** (`stored.py`): `StoredPipeline` keeps each successful run in the feature cache, keyed by the audio, the ASR settings, the language the model was told and `runtime()` (unstable entries such as a log path left out). The price is not stored but computed on read, so a new tariff needs no new transcription; a failed run is not stored.
 
 ### 10.1 The runtime is a dimension
 
@@ -361,7 +362,7 @@ Audio and transcripts are the user's data, often personal.
 
 - **Analysis** (features, signals, slices, statistics, reports) is a pure function of the stored data and cached features. `paribus report --session <id>` recomputes it exactly.
 - **Agent decisions** are reproduced by record/replay: each LLM response is stored in a cassette keyed by the hash of the normalised request plus provider, model and profile hash; in replay a miss is a hard error.
-- **Experiments** that call ASR models store their outputs, so re-analysis does not re-transcribe. Re-running them is a new experiment, compared honestly.
+- **Experiments** that call ASR models store their outputs (`StoredPipeline`, section 10), so re-analysis does not re-transcribe; a stored run is marked `cached` and keeps the times measured when it ran. Re-running them is a new experiment, compared honestly.
 - `paribus demo` and CI run in replay mode: no key, no network, no model download.
 
 ---
