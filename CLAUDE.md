@@ -50,6 +50,8 @@ section you touch before changing code. Rules below either point there or are no
 
 - Layout mirrors the source: `tests/unit/<package>/test_<file>.py` for `src/<package>/<file>.py`
   (and `testsets/`, `bench/`, `sidecars/`); `tests/integration/` for anything wider.
+- CI runs every integration test except those marked `heavy` (models, network, a GPU or a
+  native build); mark a test `heavy` when it needs one of those.
 - `filterwarnings = error`: a new warning fails the suite. Fix it or ignore it narrowly in
   `pyproject.toml` with a comment saying why.
 - Unit tests never touch the network or the Anthropic API.

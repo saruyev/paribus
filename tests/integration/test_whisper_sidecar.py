@@ -20,7 +20,7 @@ from bench.sidecar_check import main as check_main
 from paribus.components.asr import build_asr
 from paribus.engine.audio import AudioData
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.heavy
 
 _SHIM = Path(__file__).resolve().parents[2] / "native" / "whisper_shim"
 
