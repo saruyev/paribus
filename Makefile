@@ -15,8 +15,9 @@ typecheck:
 test:
 	uv run pytest tests/unit
 
+# Integration tests that need no models, network, GPU or native build; CI runs these.
 test-integration:
-	uv run pytest tests/integration
+	uv run pytest tests/integration -m "not heavy"
 
 # The whisper.cpp sidecar, built from your checkout with your flags, e.g.
 # `make whisper-sidecar WHISPER_CPP_DIR=~/src/whisper.cpp CMAKE_ARGS="-DGGML_CUDA=ON"`.

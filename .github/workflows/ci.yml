@@ -49,6 +49,9 @@ jobs:
       - name: Test
         run: make test
 
+      - name: Integration tests
+        run: make test-integration
+
   whisper-sidecar:
     name: whisper.cpp sidecar protocol (stub libwhisper)
     runs-on: ubuntu-latest

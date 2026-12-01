@@ -108,7 +108,7 @@ known-first-party = ["paribus_sidecar", "nemo_sidecar"]  # in sidecars/
 python_version = "3.13"
 strict = true
 mypy_path = "src:.:sidecars/sdk/src:sidecars/nemo/src"
-packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar"]
+packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar", "examples"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
@@ -126,7 +126,10 @@ testpaths = ["tests"]
 # and the sidecars, which are their own packages.
 pythonpath = [".", "sidecars/sdk/src", "sidecars/nemo/src"]
 addopts = "--import-mode=importlib"
-markers = ["integration: needs more than unit scope"]
+markers = [
+    # Deselected by `make test-integration`, so CI runs every integration test without it.
+    "heavy: needs models, network, a GPU or a native build",
+]
 filterwarnings = [
     "error",
     # langsmith (pulled in by langgraph) calls asyncio.iscoroutinefunction, deprecated in 3.14.
