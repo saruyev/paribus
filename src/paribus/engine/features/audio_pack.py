@@ -1,0 +1,162 @@
+"""The `audio` feature pack: what a record's audio is, one row per channel.
+
+Features (architecture section 6), each measured per channel at the audio's own rate:
+
+- what the audio is: duration, sample rate, channel count, codec;
+- its level: integrated loudness, peak, share of clipped samples (`signal.py`);
+- its speech, from the shared VAD: share of speech, number of speech spans, the longest
+  stretch without speech (leading and trailing silence included);
+- music and noise, from the shared tagger's `music` and `noise` groups.
+
+The tagger's noise score is weak (the T0 benchmark found both shipped taggers poor on
+noise); its `means` says so, and a noise estimate from SNR is a feature of its own.
+A track with holes is measured on its decoded samples, the holes left out, the way a
+pipeline that decodes the file sees it.
+
+SNR, language and the near-duplicate fingerprint are features of later packs.
+"""
+
+from collections.abc import Sequence
+from typing import Literal
+
+from paribus.components.vad import Span
+from paribus.engine.features import (
+    FeatureRow,
+    FeatureSpec,
+    FeatureValue,
+    PackConfig,
+    RecordContext,
+    register_pack,
+)
+from paribus.engine.features.signal import ChannelLevels
+
+SPECS = (
+    FeatureSpec(name="duration_s", kind="float", unit="s", means="Length of the audio."),
+    FeatureSpec(name="sample_rate", kind="int", unit="Hz", means="The audio's own sample rate."),
+    FeatureSpec(name="channels", kind="int", means="Channels in the record's audio."),
+    FeatureSpec(name="codec", kind="str", means="The track's codec, from the file header."),
+    FeatureSpec(
+        name="loudness_lufs",
+        kind="float",
+        unit="LUFS",
+        means="Integrated loudness (ITU-R BS.1770-4, gated); empty under 0.4 s or for silence.",
+    ),
+    FeatureSpec(
+        name="peak_dbfs",
+        kind="float",
+        unit="dBFS",
+        means="Largest absolute sample; 0 is full scale, empty for digital silence.",
+    ),
+    FeatureSpec(
+        name="clipping_ratio",
+        kind="float",
+        means="Share of samples at full scale (magnitude >= 0.999): clipped audio.",
+    ),
+    FeatureSpec(
+        name="speech_ratio",
+        kind="float",
+        means="Share of the audio the VAD calls speech; empty for empty audio.",
+    ),
+    FeatureSpec(name="speech_segments", kind="int", means="Number of speech spans the VAD found."),
+    FeatureSpec(
+        name="longest_gap_s",
+        kind="float",
+        unit="s",
+        means="Longest stretch without speech, leading and trailing silence included.",
+    ),
+    FeatureSpec(
+        name="music_prob",
+        kind="float",
+        means="Tagger's music score (pooled over windows as the tagger config says).",
+    ),
+    FeatureSpec(
+        name="noise_prob",
+        kind="float",
+        means="Tagger's noise score; weak, the shipped taggers miss most added noise.",
+    ),
+)
+
+
+class AudioPackConfig(PackConfig):
+    """Settings of the `audio` pack; the VAD and tagger it uses are shared by all packs."""
+
+    type: Literal["audio"] = "audio"
+
+
+class AudioPack:
+    """Computes the `audio` features of every channel of a record."""
+
+    def __init__(self, config: AudioPackConfig) -> None:
+        """Keep the config."""
+        self.config = config
+
+    @property
+    def name(self) -> str:
+        """Return the config's label."""
+        return self.config.label
+
+    @property
+    def specs(self) -> Sequence[FeatureSpec]:
+        """Return the features, in the order of a row's values."""
+        return SPECS
+
+    def compute(self, context: RecordContext) -> list[FeatureRow]:
+        """Return one row per channel of the record's audio."""
+        levels = context.levels()
+        speech = context.speech()
+        tags = context.tags()
+        common: dict[str, FeatureValue] = {
+            "duration_s": levels.duration_s,
+            "sample_rate": levels.sample_rate,
+            "channels": len(levels.channels),
+            "codec": levels.codec,
+        }
+        rows = []
+        for channel, channel_levels in enumerate(levels.channels):
+            values = {
+                **common,
+                **_level_values(channel_levels),
+                **speech_values(speech[channel], levels.duration_s),
+                "music_prob": tags[channel].get("music"),
+                "noise_prob": tags[channel].get("noise"),
+            }
+            rows.append(FeatureRow(context.record.id, channel, values))
+        return rows
+
+
+def _level_values(levels: ChannelLevels) -> dict[str, FeatureValue]:
+    """Return a channel's level statistics under their feature names."""
+    return {
+        "loudness_lufs": levels.loudness_lufs,
+        "peak_dbfs": levels.peak_dbfs,
+        "clipping_ratio": levels.clipping_ratio,
+    }
+
+
+def speech_values(spans: Sequence[Span], duration: float) -> dict[str, FeatureValue]:
+    """Return speech ratio, span count and longest gap of one channel's VAD spans.
+
+    Spans are clipped to the audio first: a VAD pads its spans and may run a few
+    milliseconds past the end. The ratio of empty audio is None, not zero.
+    """
+    clipped = [(max(0.0, start), min(duration, end)) for start, end in spans]
+    clipped = [(start, end) for start, end in clipped if end > start]
+    speech = sum(end - start for start, end in clipped)
+    return {
+        "speech_ratio": speech / duration if duration > 0 else None,
+        "speech_segments": len(clipped),
+        "longest_gap_s": longest_gap(clipped, duration),
+    }
+
+
+def longest_gap(spans: Sequence[Span], duration: float) -> float:
+    """Return the longest stretch of `[0, duration]` no span covers.
+
+    `spans` are sorted and do not overlap, as a VAD gives them. Without speech the
+    whole audio is one gap.
+    """
+    edges = [0.0, *(edge for span in spans for edge in span), duration]
+    return max(edges[i + 1] - edges[i] for i in range(0, len(edges), 2))
+
+
+register_pack("audio", AudioPackConfig, AudioPack)

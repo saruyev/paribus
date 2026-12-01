@@ -38,6 +38,10 @@ keychain = [
 hf = [
     "datasets>=5.2.0",
 ]
+# Level statistics of the `audio` feature pack: loudness (ITU-R BS.1770) by pyloudnorm, MIT.
+features = [
+    "pyloudnorm>=0.2.0",
+]
 vad = [
     "silero-vad>=6.3",
     "onnxruntime>=1.32.0",
@@ -112,7 +116,7 @@ packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar", "
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
-module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2", "nemo", "nemo.*", "omegaconf"]
+module = ["datasets", "soxr", "silero_vad", "onnxruntime", "webrtcvad", "speechbrain.*", "faster_whisper", "ctranslate2", "nemo", "nemo.*", "omegaconf", "pyloudnorm"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

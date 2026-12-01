@@ -3,15 +3,15 @@
 Several packs need the same answers: the `audio` pack and the `asr_output` pack both
 need the VAD's speech spans, one for the speech ratio, the other for words per second
 of speech. A `RecordContext` fetches each answer once per record and shares it, and
-keeps the expensive ones (VAD spans, tagger scores) in the feature cache, so a re-run
-reads them instead of decoding the audio and running a model again.
+keeps the expensive ones (VAD spans, tagger scores, level statistics) in the feature
+cache, so a re-run reads them instead of decoding the audio and running a model again.
 
 The models are built only when an answer is missing (`Component`): a re-run with every
 answer cached loads no model at all.
 """
 
 from collections.abc import Mapping
-from functools import cached_property
+from functools import cache, cached_property
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
@@ -20,7 +20,8 @@ from paribus.components.asr.pipeline import Transcription
 from paribus.components.asr.sources import TranscriptSource
 from paribus.components.tagger import TAGGERS, Tagger, Tags
 from paribus.components.vad import VADS, Span, Vad
-from paribus.engine.audio import AudioData, load_audio
+from paribus.engine.audio import AudioData, load_audio, probe_tracks
+from paribus.engine.features.signal import CLIP_LEVEL, AudioLevels, audio_levels
 from paribus.engine.registry import Prepared
 from paribus.engine.types import SampleRecord
 from paribus.store.feature_cache import (
@@ -37,6 +38,18 @@ _VERSION = "1"
 # How the cached answers are read back: one entry per channel.
 _SPANS = TypeAdapter(list[list[Span]])
 _TAGS = TypeAdapter(list[Tags])
+_LEVELS = TypeAdapter(AudioLevels)
+
+
+@cache
+def _levels_fingerprint() -> Fingerprint:
+    """Return the fingerprint of level statistics: the clip level and the loudness code.
+
+    Raises:
+        PackageNotFoundError: If `pyloudnorm` is not installed (the `features` extra).
+    """
+    versions = {**package_versions("pyloudnorm"), "feature": _VERSION}
+    return Fingerprint(kind="levels", settings={"clip_level": CLIP_LEVEL}, versions=versions)
 
 
 class Component[C: BaseModel, T]:
@@ -117,6 +130,7 @@ class RecordContext:
         self._audio: AudioData | None = None
         self._speech: list[list[Span]] | None = None
         self._tags: list[Tags] | None = None
+        self._levels: AudioLevels | None = None
         self._transcription: Transcription | None = None
         self._transcribed = False
 
@@ -125,6 +139,13 @@ class RecordContext:
         if self._audio is None:
             self._audio = load_audio(self.record)
         return self._audio
+
+    def levels(self) -> AudioLevels:
+        """Return duration, rate, codec and every channel's levels, from the cache when stored."""
+        if self._levels is None:
+            key = CacheKey.for_record(self.record, _levels_fingerprint())
+            self._levels = cached(self._cache, key, _LEVELS, self._measure_levels)
+        return self._levels
 
     def speech(self) -> list[list[Span]]:
         """Return the VAD's speech spans of every channel, from the cache when stored."""
@@ -141,6 +162,12 @@ class RecordContext:
             key = CacheKey.for_record(self.record, tagger.fingerprint)
             self._tags = cached(self._cache, key, _TAGS, lambda: tagger.get().tags(self.audio()))
         return self._tags
+
+    def _measure_levels(self) -> AudioLevels:
+        """Decode the audio and measure it; the codec comes from the record's track header."""
+        tracks = probe_tracks(self.record.audio)
+        codec = tracks[self.record.track or 0].codec
+        return audio_levels(self.audio(), codec)
 
     def transcription(self) -> Transcription | None:
         """Return the record's transcription, asked for once; None without a source or output."""

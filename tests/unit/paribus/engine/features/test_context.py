@@ -194,3 +194,18 @@ def test_the_transcription_is_asked_for_once(record: SampleRecord, cache: Featur
     assert context.transcription() is first
     assert source.asked == 1
     assert RecordContext(record, _components(), cache).transcription() is None
+
+
+def test_levels_are_stored_and_read_back_without_decoding(
+    record: SampleRecord, cache: FeatureCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second context reads duration, codec and levels from the cache, decoding nothing."""
+    first = RecordContext(record, _components(), cache).levels()
+    assert (first.codec, len(first.channels)) == ("pcm_s16le", 2)
+
+    def no_decoding(record: SampleRecord) -> AudioData:
+        """Fail the test if anything decodes the audio."""
+        raise AssertionError("the audio was decoded")
+
+    monkeypatch.setattr("paribus.engine.features.context.load_audio", no_decoding)
+    assert RecordContext(record, _components(), cache).levels() == first
