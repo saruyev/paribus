@@ -58,6 +58,12 @@ def test_negative_channel_is_rejected() -> None:
         SampleRecord(id="a", audio=Path("a.wav"), channel=-1)
 
 
+def test_negative_track_is_rejected() -> None:
+    """Track indices start at 0, like the container's audio streams."""
+    with pytest.raises(ValidationError):
+        SampleRecord(id="a", audio=Path("a.mkv"), track=-1)
+
+
 def test_offset_without_group_is_rejected() -> None:
     """An offset is meaningless without the group whose timeline it is on."""
     with pytest.raises(ValidationError):

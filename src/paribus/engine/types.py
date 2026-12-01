@@ -3,8 +3,8 @@
 The same `Transcript` type holds a user's existing pipeline output and the output of
 paribus's own ASR adapters, so the two can be compared without conversions.
 
-All times are seconds (float) from the start of the sample's audio, after channel
-selection. Other units are converted at the boundaries (import, report).
+All times are seconds (float) from the start of the sample's audio, after track and
+channel selection. Other units are converted at the boundaries (import, report).
 """
 
 from pathlib import Path
@@ -125,7 +125,11 @@ class SampleRecord(_Frozen):
     """One unit the user's pipeline sends to ASR, after the pipeline's own chunking.
 
     paribus takes records as they are and never re-chunks them on load. A record is a
-    whole file, one channel of a file (`channel`), or a chunk the pipeline cut earlier.
+    whole file, one audio track of a file (`track`), one channel of a track (`channel`),
+    or a chunk the pipeline cut earlier. `track` is the index among the file's audio
+    streams, in container order; None means the file's only audio track. A file with
+    several tracks (one per participant, as meeting and browser recorders write) is read
+    one track per record.
     Records that come from the same call, conversation or batch share a `group_id`;
     `offset` is where this record starts on the group's timeline, in seconds. Times
     inside the record stay local: time in the group = `offset` + local time.
@@ -140,6 +144,7 @@ class SampleRecord(_Frozen):
 
     id: str = Field(min_length=1)
     audio: Path
+    track: int | None = Field(default=None, ge=0)
     channel: int | None = Field(default=None, ge=0)
     group_id: str | None = None
     offset: float | None = Field(default=None, ge=0)

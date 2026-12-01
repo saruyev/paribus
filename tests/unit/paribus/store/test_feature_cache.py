@@ -13,6 +13,7 @@ from paribus.settings.app import AppSettings
 from paribus.store.feature_cache import (
     ALL_CHANNELS,
     CACHE_FILE,
+    ONLY_TRACK,
     CacheKey,
     FeatureCache,
     Fingerprint,
@@ -101,12 +102,26 @@ def test_key_keeps_the_channel_selection(tmp_path: Path) -> None:
     assert (whole.channel, left.channel) == (ALL_CHANNELS, 0)
 
 
+def test_key_keeps_the_track(tmp_path: Path) -> None:
+    """Two tracks of one file have different keys; no track is the file's only one."""
+    path = tmp_path / "meeting.mkv"
+    path.write_bytes(b"two tracks")
+    fingerprint = _fingerprint(_Config())
+
+    only = CacheKey.for_record(SampleRecord(id="m", audio=path), fingerprint)
+    second = CacheKey.for_record(SampleRecord(id="m#t1", audio=path, track=1), fingerprint)
+
+    assert (only.track, second.track) == (ONLY_TRACK, 1)
+
+
 _SPANS = TypeAdapter(list[list[tuple[float, float]]])
 
 
-def _key(fingerprint: Fingerprint, audio: str = "a" * 64, channel: int = 0) -> CacheKey:
+def _key(
+    fingerprint: Fingerprint, audio: str = "a" * 64, track: int = 0, channel: int = 0
+) -> CacheKey:
     """A key on a made-up audio hash; the cache never reads the audio itself."""
-    return CacheKey(audio=audio, channel=channel, fingerprint=fingerprint)
+    return CacheKey(audio=audio, track=track, channel=channel, fingerprint=fingerprint)
 
 
 def test_get_misses_on_an_empty_cache(tmp_path: Path) -> None:
@@ -135,12 +150,13 @@ def test_values_survive_reopening(tmp_path: Path) -> None:
 
 
 def test_every_key_part_separates_entries(tmp_path: Path) -> None:
-    """Another audio, channel or fingerprint is a miss."""
+    """Another audio, track, channel or fingerprint is a miss."""
     fingerprint = _fingerprint(_Config())
     with FeatureCache(tmp_path / "features.sqlite") as cache:
         cache.put(_key(fingerprint), [[(0.0, 1.0)]], _SPANS)
 
         assert cache.get(_key(fingerprint, audio="b" * 64), _SPANS) is None
+        assert cache.get(_key(fingerprint, track=1), _SPANS) is None
         assert cache.get(_key(fingerprint, channel=ALL_CHANNELS), _SPANS) is None
         assert cache.get(_key(_fingerprint(_Config(threshold=0.7))), _SPANS) is None
 
@@ -179,6 +195,46 @@ def test_a_file_of_another_schema_version_is_emptied(tmp_path: Path) -> None:
         assert cache.get(key, _SPANS) is None
         cache.put(key, [[(0.0, 1.0)]], _SPANS)
         assert cache.get(key, _SPANS) == [[(0.0, 1.0)]]
+
+
+def _write_version_1(path: Path, fingerprint: Fingerprint, value: str) -> None:
+    """Write a cache file the way schema version 1 laid it out, with one entry."""
+    settings, versions = fingerprint.to_json()
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "CREATE TABLE fingerprints (digest TEXT PRIMARY KEY, kind TEXT NOT NULL,"
+            " settings TEXT NOT NULL, versions TEXT NOT NULL)"
+        )
+        db.execute(
+            "CREATE TABLE features (audio TEXT NOT NULL, channel INTEGER NOT NULL,"
+            " fingerprint TEXT NOT NULL, value TEXT NOT NULL, created TEXT NOT NULL,"
+            " PRIMARY KEY (audio, channel, fingerprint)) WITHOUT ROWID"
+        )
+        db.execute(
+            "INSERT INTO fingerprints VALUES (?, ?, ?, ?)",
+            (fingerprint.digest, fingerprint.kind, settings, versions),
+        )
+        db.execute(
+            "INSERT INTO features VALUES (?, ?, ?, ?, ?)",
+            ("a" * 64, 0, fingerprint.digest, value, "2026-11-30T00:00:00+00:00"),
+        )
+        db.execute("PRAGMA user_version = 1")
+        db.commit()
+
+
+def test_a_version_1_file_is_migrated_as_track_0(tmp_path: Path) -> None:
+    """Entries of version 1 survive: they were answers for the first audio stream."""
+    path = tmp_path / "features.sqlite"
+    fingerprint = _fingerprint(_Config())
+    _write_version_1(path, fingerprint, "[[[0.0,1.0]]]")
+
+    with FeatureCache(path) as cache:
+        assert cache.get(_key(fingerprint, track=0), _SPANS) == [[(0.0, 1.0)]]
+        assert cache.get(_key(fingerprint, track=1), _SPANS) is None
+        cache.put(_key(fingerprint, track=1), [[(2.0, 3.0)]], _SPANS)
+        assert cache.get(_key(fingerprint, track=1), _SPANS) == [[(2.0, 3.0)]]
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
 
 
 def test_open_uses_the_cache_dir_from_settings(tmp_path: Path) -> None:
