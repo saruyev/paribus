@@ -9,7 +9,7 @@ this module.
 """
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -56,10 +56,14 @@ class VadConfig(BaseModel):
     """Settings every VAD has: its type and an optional name for reports.
 
     `name` tells two configs of one type apart in results (`silero-t0.3` and
-    `silero-t0.7`); without it, reports fall back to the type.
+    `silero-t0.7`); without it, reports fall back to the type. `packages` names the
+    distributions whose upgrade can change the VAD's answer, so a cached answer misses
+    after an upgrade; a plugin's config lists its own.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packages: ClassVar[tuple[str, ...]] = ()
 
     type: str
     name: str | None = None
@@ -81,6 +85,8 @@ class SileroConfig(VadConfig):
         speech_pad_ms: Each span is widened by this on both sides.
     """
 
+    packages: ClassVar[tuple[str, ...]] = ("silero-vad", "onnxruntime")
+
     type: Literal["silero"] = "silero"
     threshold: float = Field(default=0.5, gt=0, lt=1)
     min_speech_ms: int = Field(default=250, ge=0)
@@ -95,6 +101,8 @@ class WebRtcConfig(VadConfig):
         aggressiveness: 0 (least) to 3 (most) eager to call a frame non-speech.
         frame_ms: Length of the frames it judges one by one: 10, 20 or 30 ms.
     """
+
+    packages: ClassVar[tuple[str, ...]] = ("webrtcvad-wheels",)
 
     type: Literal["webrtc"] = "webrtc"
     aggressiveness: int = Field(default=2, ge=0, le=3)

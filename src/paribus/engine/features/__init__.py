@@ -1,5 +1,134 @@
-"""Feature packs: features computed per record from components, cached by content hash.
+"""Feature packs: interpretable values computed per record and channel, for slices and strata.
 
-Empty today; the packs are built in their own task (architecture section 6). The models
-they use live in `paribus.components`.
+A feature pack declares its features (`FeatureSpec`: name, kind, unit and one line the
+agent reads to know what the number means) and computes them from a `RecordContext`,
+which hands out the audio and the shared component answers (VAD spans, tagger scores,
+the transcription), each fetched once and cached by content hash (architecture
+section 6).
+
+A pack answers per channel, as every component does (section 5.1): one `FeatureRow`
+per channel of the record, or one row with `channel=None` when its input does not say
+which channel spoke (a transcript of all channels mixed).
+
+Packs are built from YAML by `build_pack`; a new pack is a class plus a
+`register_pack`, from a plugin or from paribus itself, never an edit of this module.
+The models packs use live in `paribus.components`.
 """
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from paribus.engine.features.context import Component, Components, RecordContext
+from paribus.engine.registry import Registry
+
+__all__ = [
+    "Component",
+    "Components",
+    "FeaturePack",
+    "FeatureRow",
+    "FeatureSpec",
+    "FeatureValue",
+    "PackConfig",
+    "RecordContext",
+    "build_pack",
+    "register_pack",
+]
+
+# A feature's value on one row; None when it cannot be computed there (no speech to
+# divide by, a failed transcription), which is a value of its own, never a zero.
+type FeatureValue = float | int | bool | None
+
+
+class FeatureSpec(BaseModel):
+    """What one feature is, for the agent, the report and slice search.
+
+    Attributes:
+        name: The feature's name in `FeatureRow.values` (`speech_ratio`); unique across
+            the packs of one run.
+        kind: Its type: `float`, `int` or `bool`.
+        unit: Its unit (`s`, `dBFS`, `LUFS`); empty for a ratio or a count.
+        means: One line on what it measures and its known limits.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    kind: Literal["float", "int", "bool"]
+    unit: str = ""
+    means: str = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class FeatureRow:
+    """A pack's features for one channel of one record.
+
+    Attributes:
+        record_id: The record's `id`.
+        channel: The channel within the record's audio, or None for a row about all
+            channels mixed.
+        values: Feature name -> value, one entry per feature the pack declares.
+    """
+
+    record_id: str
+    channel: int | None
+    values: Mapping[str, FeatureValue]
+
+
+class FeaturePack(Protocol):
+    """A set of features computed together from one record."""
+
+    @property
+    def name(self) -> str:
+        """Return the pack's name in reports: its config's `name`, else its type."""
+        ...
+
+    @property
+    def specs(self) -> Sequence[FeatureSpec]:
+        """Return the features the pack computes, in the order of its rows' values."""
+        ...
+
+    def compute(self, context: RecordContext) -> list[FeatureRow]:
+        """Return the record's rows: one per channel, or one with `channel=None`."""
+        ...
+
+
+class PackConfig(BaseModel):
+    """Settings every pack has: its type and an optional name for reports."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: str
+    name: str | None = None
+
+    @property
+    def label(self) -> str:
+        """Return the name shown in reports: `name` if set, else `type`."""
+        return self.name or self.type
+
+
+# Pack types by the `type` key of their config.
+PACKS: Registry[PackConfig, FeaturePack] = Registry("feature pack")
+
+
+def register_pack[C: PackConfig](
+    pack_type: str, config_cls: type[C], factory: Callable[[C], FeaturePack]
+) -> None:
+    """Make `pack_type` buildable by `build_pack`; a type can be registered only once.
+
+    Raises:
+        ValueError: If `pack_type` is already registered.
+    """
+    PACKS.register(pack_type, config_cls, factory)
+
+
+def build_pack(raw: Mapping[str, Any]) -> FeaturePack:
+    """Build a pack from its YAML settings, validated by the config class of its `type`.
+
+    Raises:
+        ValueError: If `type` is missing or not registered.
+        ValidationError: If the settings do not match the type's config.
+    """
+    return PACKS.build(raw)
