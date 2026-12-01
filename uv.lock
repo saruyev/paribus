@@ -2643,6 +2643,9 @@ cpu = [
 faster-whisper = [
     { name = "faster-whisper" },
 ]
+features = [
+    { name = "pyloudnorm" },
+]
 hf = [
     { name = "datasets" },
 ]
@@ -2704,6 +2707,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
+    { name = "pyloudnorm", marker = "extra == 'features'", specifier = ">=0.2.0" },
     { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "silero-vad", marker = "extra == 'vad'", specifier = ">=6.3" },
     { name = "soxr", specifier = ">=1.1.0" },
@@ -2718,7 +2722,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.29.3" },
     { name = "webrtcvad-wheels", marker = "extra == 'vad'", specifier = ">=2.0.14" },
 ]
-provides-extras = ["report", "tracing", "keychain", "hf", "vad", "tagger", "lid", "faster-whisper", "whisper-transformers", "transformers-asr", "cpu"]
+provides-extras = ["report", "tracing", "keychain", "hf", "features", "vad", "tagger", "lid", "faster-whisper", "whisper-transformers", "transformers-asr", "cpu"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3081,6 +3085,19 @@ wheels = [
 [package.optional-dependencies]
 crypto = [
     { name = "cryptography" },
+]
+
+[[package]]
+name = "pyloudnorm"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/00/f915eaa75326f4209941179c2b93ac477f2040e4aeff5bb21d16eb8058f9/pyloudnorm-0.2.0.tar.gz", hash = "sha256:8bf597658ea4e1975c275adf490f6deb5369ea409f2901f939915efa4b681b16", size = 14037, upload-time = "2026-01-04T11:43:35.265Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/aa/b6/65a49a05614b2548edbba3aab118f2ebe7441dfd778accdcdce9f6567f20/pyloudnorm-0.2.0-py3-none-any.whl", hash = "sha256:9bb69afb904f59d007a7f9ba3d75d16fb8aeef35c44d6df822a9f192d69cf13f", size = 10879, upload-time = "2026-01-04T11:43:34.534Z" },
 ]
 
 [[package]]
