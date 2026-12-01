@@ -68,23 +68,33 @@ class PipelineConfig(BaseModel):
 
 @dataclass(frozen=True)
 class Transcription:
-    """What a pipeline gave for one record.
+    """What a pipeline gave for one record, run now, read from the cache or found ready.
 
     Attributes:
         transcripts: One transcript per channel; empty when the model failed.
-        wall_ms: The round trip of the model call, as the pipeline timed it.
+        wall_ms: The round trip of the model call, as paribus timed it; None when
+            paribus did not run it (the pipeline's existing output).
         engine_ms: The engine's own time, summed over channels, when every channel's
             transcript reports one; None otherwise.
         cost: The price of the request in the cost model's currency; None without a
-            cost model. A failed request is priced too: its time and its call were paid.
+            cost model or without usage. A failed request is priced too: its time and
+            its call were paid.
+        usage: What the request used, so it can be priced again by another cost model;
+            None when paribus did not run it.
         error: `ErrorType: message` when the model failed, else None.
+        per_channel: False when `transcripts` holds one transcript for all channels
+            mixed, as an existing output that does not say which channel spoke gives.
+        cached: True when the transcripts and times come from an earlier run.
     """
 
     transcripts: tuple[Transcript, ...]
-    wall_ms: float
+    wall_ms: float | None
     engine_ms: float | None
     cost: float | None
+    usage: Usage | None = None
     error: str | None = None
+    per_channel: bool = True
+    cached: bool = False
 
     @property
     def failed(self) -> bool:
@@ -99,16 +109,25 @@ class Pipeline:
     Built by `build_pipeline`; the model is loaded once and freed by `close`.
 
     Attributes:
-        name: The pipeline's name in reports.
+        config: The settings it was built from; part of the key of stored results.
         asr: The model.
         cost: The cost model, or None for unpriced runs.
         signals: Every declared signal by `(level, name)`: the ASR type's and the YAML's.
     """
 
-    name: str
+    config: PipelineConfig
     asr: Asr
     cost: CostModel | None
     signals: Mapping[SignalKey, SignalSpec]
+
+    @property
+    def name(self) -> str:
+        """Return the pipeline's name in reports."""
+        return self.config.name
+
+    def price(self, usage: Usage) -> float | None:
+        """Return what `usage` costs under this pipeline's cost model; None without one."""
+        return None if self.cost is None else self.cost.cost(usage)
 
     def transcribe(self, record: SampleRecord, language: str | None = None) -> Transcription:
         """Transcribe `record`'s audio as it is, every channel, and time and price it.
@@ -135,7 +154,8 @@ class Pipeline:
             transcripts=transcripts,
             wall_ms=wall_s * 1000,
             engine_ms=_engine_ms(transcripts),
-            cost=None if self.cost is None else self.cost.cost(usage),
+            cost=self.price(usage),
+            usage=usage,
             error=error,
         )
 
@@ -166,7 +186,7 @@ def build_pipeline(raw: Mapping[str, Any]) -> Pipeline:
     config = PipelineConfig.model_validate(raw)
     cost = None if config.cost is None else build_cost(config.cost)
     signals = declared_signals(config.asr["type"], config.signals)
-    return Pipeline(name=config.name, asr=build_asr(config.asr), cost=cost, signals=signals)
+    return Pipeline(config=config, asr=build_asr(config.asr), cost=cost, signals=signals)
 
 
 def _engine_ms(transcripts: Sequence[Transcript]) -> float | None:
