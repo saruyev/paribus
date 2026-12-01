@@ -51,6 +51,9 @@ AUDIO_PATTERNS = (
     "**/*.opus",
     "**/*.m4a",
     "**/*.webm",
+    "**/*.mkv",
+    "**/*.mka",
+    "**/*.mp4",
 )
 
 
