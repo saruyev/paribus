@@ -48,13 +48,14 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from bench.common import MODULE, cell, import_plugins, read_records, repeated, run_info, write_csv
+from bench.common import cell, read_records, repeated, run_info, write_csv
 from bench.lid import bucket_of, combine
 from paribus.components.asr import Asr, build_asr
 from paribus.components.asr.scoring import AsrClip, ClipScore, score_clip, summarize
 from paribus.components.lid.scoring import Judging, LidClip, Scoring
 from paribus.components.lid.scoring import score_clip as judge_language
 from paribus.engine.audio import load_audio
+from paribus.engine.plugins import PLUGIN_MODULE, import_plugins
 from paribus.engine.types import SampleRecord, Transcript
 
 # Packages whose versions decide the results, recorded in run.json.
@@ -141,7 +142,7 @@ class Grid(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    plugins: list[Annotated[str, Field(pattern=MODULE)]] = Field(default_factory=list)
+    plugins: list[Annotated[str, Field(pattern=PLUGIN_MODULE)]] = Field(default_factory=list)
     modes: list[Mode] = Field(default=["auto", "oracle"], min_length=1)
     lid: LidSource | None = None
     hybrid: HybridConfig = HybridConfig()
