@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-lid bench-asr features whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -65,6 +65,10 @@ bench-vad:
 bench-tagger:
 	uv run python -m bench.tagger $(foreach set,$(SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
 		--grid $(TAGGER_GRID) --out $(DATA)/bench/$(basename $(notdir $(TAGGER_GRID)))
+
+bench-tagger-classes:
+	uv run python -m bench.tagger_classes $(foreach set,$(SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
+		--grid $(TAGGER_GRID) --out $(DATA)/bench/$(basename $(notdir $(TAGGER_GRID)))-classes
 
 bench-lid:
 	uv run python -m bench.lid $(foreach set,$(LID_SETS),--manifest $(DATA)/testsets/$(set)/manifest.jsonl) \
