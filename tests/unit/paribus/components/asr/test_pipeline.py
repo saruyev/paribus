@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from paribus.components.asr import ASRS, AsrConfig, register_asr
+from paribus.components.asr.cost import Usage
 from paribus.components.asr.pipeline import Pipeline, build_pipeline
 from paribus.components.asr.signals import SignalSpec
 from paribus.engine.audio import AudioData
@@ -110,13 +111,27 @@ def test_transcribes_every_channel_at_native_rate(tmp_path: Path) -> None:
 
     assert [t.text for t in result.transcripts] == ["ch0 8000", "ch1 8000"]
     assert not result.failed
+    assert result.wall_ms is not None
     assert result.wall_ms >= 0
 
 
 def test_prices_the_request(tmp_path: Path) -> None:
-    """1.5 s of stereo at $1 per second per channel costs $3."""
+    """1.5 s of stereo at $1 per second per channel costs $3, and the usage is kept."""
     result = _pipeline().transcribe(_record(tmp_path), None)
+
     assert result.cost == pytest.approx(3.0)
+    assert result.usage is not None
+    assert (result.usage.audio_s, result.usage.channels) == (1.5, 2)
+    assert (result.per_channel, result.cached) == (True, False)
+
+
+def test_price_reprices_usage() -> None:
+    """`price` applies the pipeline's cost model to any usage; None without one."""
+    usage = Usage(audio_s=2.0, channels=1, wall_s=0.1)
+    unpriced = build_pipeline({"name": "p", "asr": {"type": "fake", "languages": ["en"]}})
+
+    assert _pipeline().price(usage) == pytest.approx(2.0)
+    assert unpriced.price(usage) is None
 
 
 def test_no_cost_model_leaves_it_unpriced(tmp_path: Path) -> None:
@@ -207,6 +222,7 @@ def test_bad_cost_fails_before_the_model_loads() -> None:
 def test_runtime_settings_and_close_reach_the_model() -> None:
     """The pipeline reports the model's runtime and settings and closes it."""
     pipeline = _pipeline()
+    assert pipeline.name == "fake-pipe"
     assert pipeline.runtime() == {"framework": "fake"}
     assert pipeline.settings()["type"] == "fake"
     pipeline.close()
