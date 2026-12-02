@@ -8,3 +8,4 @@ tagger:
 packs:
   - {type: audio}
   - {type: asr_output, repetition_n: 3}
+  - {type: asr_model}     # Whisper-family signals by default; None where a model gives none

@@ -136,5 +136,6 @@ def build_pack(raw: Mapping[str, Any]) -> FeaturePack:
 
 
 # Built-in packs register themselves on import, the same way a plugin's packs do.
+from paribus.engine.features import asr_model_pack as _asr_model_pack  # noqa: E402, F401
 from paribus.engine.features import asr_output_pack as _asr_output_pack  # noqa: E402, F401
 from paribus.engine.features import audio_pack as _audio_pack  # noqa: E402, F401
