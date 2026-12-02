@@ -1,0 +1,30 @@
+# The default signals: rung 1 of the quality ladder (docs/architecture.md, section 4).
+# They read the features of config/features/default.yaml (packs audio, asr_output,
+# asr_model) and the text the model wrote.
+#
+# Thresholds marked "whisper" are openai/whisper's own defaults in transcribe()
+# (MIT license): compression_ratio_threshold 2.4, logprob_threshold -1.0,
+# no_speech_threshold 0.6. Every other threshold is a starting point. None is a finding:
+# reliability vs gold (bench/signals) measures each signal per model and runtime.
+signals:
+  # Loops: repetitive text.
+  - {type: threshold, name: compression, feature: compression_ratio, direction: above, threshold: 2.4}  # whisper
+  - {type: threshold, name: repetition, feature: repetition_ratio, direction: above, threshold: 0.5}
+  # More words than the speech can hold, or far fewer than it should.
+  - {type: threshold, name: fast_text, feature: words_per_speech_s, direction: above, threshold: 6.0}
+  - {type: threshold, name: slow_text, symptom: high_error, feature: words_per_speech_s, direction: below, threshold: 0.5}
+  # Text where the VAD heard none, and none where it heard plenty.
+  - {type: text_without_speech, name: text_without_speech}
+  - {type: empty_with_speech, name: empty_with_speech}
+  # Phrases Whisper-family models are widely reported to write over silence and music.
+  - type: phrases
+    name: filler_phrases
+    phrases:
+      - thank you for watching
+      - thanks for watching
+      - please subscribe
+      - subtitles by the amara org community
+  # The model's own confidence (asr_model pack); empty for a model that does not give it.
+  - {type: threshold, name: no_speech, feature: segment_no_speech_prob_max, direction: above, threshold: 0.6}  # whisper
+  - {type: threshold, name: low_logprob, symptom: high_error, feature: segment_avg_logprob_min, direction: below, threshold: -1.0}  # whisper
+  - {type: threshold, name: low_word_probability, symptom: high_error, feature: word_probability_mean, direction: below, threshold: 0.5}
