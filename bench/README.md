@@ -16,6 +16,7 @@ Benchmarks:
 - **Language ID** (which language a clip is in, and where it switches): [lid.md](lid.md).
 - **Speech recognition** (models, runtimes and where the language comes from): [asr.md](asr.md).
 - **Feature packs** (what they say per stratum, how fast, cached): [features.md](features.md).
+- **Signals** (rung-1 signals against gold, per stratum): [signals.md](signals.md).
 
 ## Why
 

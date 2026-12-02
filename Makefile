@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features signals whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -51,6 +51,7 @@ ASR_GRID ?= bench/grids/asr-t0.yaml
 FEATURES_SET ?= t3-population
 FEATURES ?= config/features/default.yaml
 FEATURES_ASR ?= bench/grids/features-asr-cpu.yaml
+SIGNALS ?= config/signals/default.yaml
 FORCE ?=
 
 testsets:
@@ -83,6 +84,12 @@ bench-asr:
 features:
 	uv run python -m bench.features --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
 		--features $(FEATURES) --pipeline $(FEATURES_ASR) --out $(DATA)/bench/features-$(FEATURES_SET)
+
+# Rung-1 signals against gold on the same set and pipeline; features come from the cache.
+signals:
+	uv run python -m bench.signals --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
+		--features $(FEATURES) --signals $(SIGNALS) --pipeline $(FEATURES_ASR) \
+		--out $(DATA)/bench/signals-$(FEATURES_SET)-$(basename $(notdir $(FEATURES_ASR)))
 
 demo:
 	uv run paribus demo
