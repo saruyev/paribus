@@ -179,6 +179,13 @@ to_label = sample(explore, SamplePlan(strata=strata, per_stratum=20, seed=7), fe
   in any input order, and new data moves only a few old groups across a split.
 - Results are pydantic models, plan included, so `halves.model_dump_json()` stores a split
   that can be drawn again.
+- Different recordings can leak too: one customer's calls, one speaker, the same input
+  sent twice. `keep_together: [customer]` joins every group that shares a value of a
+  listed `meta` key, through chains of such links, into one unit drawn whole; reports
+  count it as one group. `group_id` stays one recording: it drives merging and scoring.
+  For a built test set use `keep_together: [source_id, speaker]`: `source_id` keeps a
+  duplicate with its original (and, in a paired set, one phrase's conditions together),
+  `speaker` a speaker's phrases (see `speaker_by` in [testsets](testsets/README.md)).
 
 Your own axis type is a plugin, like every other component:
 

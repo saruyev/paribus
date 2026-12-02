@@ -171,6 +171,21 @@ your own metadata. Use one JSON line per phrase:
     take: 100
 ```
 
+**Who speaks.** `speaker_by` on a speech input writes each record's speaker to
+`meta.speaker`, so a split can keep a speaker's records on one side
+(`keep_together: [speaker]`, see the [main README](../README.md)). `id_head` takes the
+record id up to the first `speaker_separator` (default `-`; `1089-134686-0000` -> `1089`,
+the LibriSpeech speaker); any other value names a `meta` column. The value is prefixed with
+the source name (`librispeech_en/1089`), so two corpora never share a speaker. Leave it
+out when the source does not say who speaks: FLEURS has no speaker column, and a made-up
+speaker would join records that have nothing in common.
+
+```yaml
+  - source: {type: hf, name: librispeech_en, ...}
+    speaker_by: id_head
+    take: 300
+```
+
 Your own noise goes under `backgrounds` in exactly the same way, for example a folder
 of call-center recordings:
 
@@ -736,6 +751,7 @@ What to do with it:
   180 FLEURS phrases (Spanish, German, Russian), each in one of 8 slices: 45% clean, 10%
   padded with silence, 5% with a noise floor, 10% music at 5 dB, 10% noise at 0 dB, 10%
   telephone, 5% quiet, 5% English inserted into the other languages; plus 40 clips
-  without speech and 5% exact duplicates, about 540 records.
+  without speech and 5% exact duplicates, about 540 records. LibriSpeech records carry
+  `meta.speaker`; split it with `keep_together: [source_id, speaker]`.
 
 Every revision in them is pinned to a commit sha, so they build the same sets anywhere.
