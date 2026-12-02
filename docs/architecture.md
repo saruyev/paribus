@@ -92,6 +92,8 @@ A model-specific signal is only as good as the model and runtime that produce it
 
 Built so far (`engine/signals/`): rung 1. A signal reads one feature row (one channel of one record) and the text the model wrote, and answers twice: a `score` (higher is worse, so reliability can rank rows without a threshold) and a `flag` at its threshold, the yes/no slice search counts; either is None when the signal cannot say, which is no answer, not a healthy row. Each names the symptom it is evidence of (`hallucination`, `high_error`). Built-in types: `threshold` (one feature above or below a value: compression ratio, repetition, words per second of speech, the `asr_model` confidences), `text_without_speech`, `empty_with_speech` and `phrases`; a plugin adds its own with `register_signal`. `config/signals/default.yaml` holds the defaults: Whisper's own thresholds where they exist (compression 2.4, log-probability −1.0, no-speech 0.6), starting points elsewhere.
 
+Gold (`engine/gold.py`) judges two symptoms from a reference transcript with the ASR bench's scoring: `hallucination` (any text on a clip without speech; on speech, at least 3 inserted units that are also at least 20% of the reference) and `high_error` (error rate at least 0.3), thresholds in `GoldConfig`. A record without a reference, a failed transcription and, until test sets carry truth per channel, a multi-channel record get no gold. `engine/reliability.py` measures each signal against gold on its own symptom, overall and per stratum: confusion counts, precision and recall with Wilson 95% intervals, AUROC of the score, rows the signal could not answer, and strata with too few rows marked.
+
 Every signal has a measured reliability: once some gold labels exist, paribus reports how well each cheaper signal agrees with gold, and weights them accordingly. A finding states which rung it rests on.
 
 ---
@@ -414,7 +416,8 @@ paribus/
     agent/        graph.py  state.py  guards.py  prompts/
     engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
                   features/  (feature packs: audio, asr_output, asr_model; context.py, runner.py)
-                  signals/  (rung-1 signals: registry, built-ins)  slices.py  impact.py  experiments.py  verifier.py
+                  signals/  (rung-1 signals: registry, built-ins)  gold.py  reliability.py
+                  slices.py  impact.py  experiments.py  verifier.py
     components/   vad/  tagger/  lid/  asr/  (each: protocol and registry in __init__.py,
                   the built-in runtimes, scoring.py for its benchmark)
     fixes/        filters.py  preprocess.py  routing.py
