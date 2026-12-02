@@ -8,8 +8,9 @@ Features (architecture section 6), each measured per channel at the audio's own 
   stretch without speech (leading and trailing silence included);
 - music and noise, from the shared tagger's `music` and `noise` groups.
 
-The tagger's noise score is weak (the T0 benchmark found both shipped taggers poor on
-noise); its `means` says so, and a noise estimate from SNR is a feature of its own.
+The tagger's noise score is weak (the T0 and T8 benchmarks found both shipped taggers
+hear added noise with low confidence); its `means` says so, and a noise estimate from
+SNR is a feature of its own.
 A track with holes is measured on its decoded samples, the holes left out, the way a
 pipeline that decodes the file sees it.
 
@@ -72,7 +73,10 @@ SPECS = (
     FeatureSpec(
         name="noise_prob",
         kind="float",
-        means="Tagger's noise score; weak, the shipped taggers miss most added noise.",
+        means=(
+            "Tagger's noise score; weak: the shipped taggers hear added noise with low "
+            "confidence and miss about half of it (bench/tagger.md); prefer SNR."
+        ),
     ),
 )
 

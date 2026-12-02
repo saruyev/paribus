@@ -498,7 +498,11 @@ Open:
 1. Final ASR picks (default and disagreement reference) from the full grid on a GPU, with Voxtral via vLLM; runtime defaults (faster-whisper's looping under music) as an experiment there.
 2. Default thresholds for "acceptable side effects".
 3. Post-ASR components: whether a forced aligner is needed for timestamps, which diarization, which formatting / ITN (section 10.4).
-4. A noise signal: the taggers are weak on noise; SNR estimate or a follow-up on the tagger.
+4. A noise signal: the taggers are weak on noise. T8 looked per class (`bench.tagger_classes`):
+   on missed noise the models mostly hear the right classes at low confidence, so the
+   groups were fixed only where they had a gap (non-voice body sounds joined `noise`,
+   +1 point found overall). The noise signal is to come from an SNR estimate (T14);
+   musical files in the MUSAN noise pool distort the truth (T49).
 5. Words lost at a chunk seam: WER does not show them; the benchmark needs its own check.
 6. A stereo file as one record with per-channel truth, for pipelines that send stereo whole.
 7. Canary on long audio in the NeMo sidecar.
