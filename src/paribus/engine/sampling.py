@@ -1,9 +1,10 @@
 """Held-out splits and samples of real records, drawn per stratum and by whole groups.
 
-A split puts every group (the pieces of one recording, or a lone record) wholly on one
-side: `explore`, where slices are searched for, or `holdout`, where fixes are tested on
-data the search never saw (architecture section 8). Nothing is cut inside a record or a
-group; a split only decides which whole groups go where.
+A split puts every group (the pieces of one recording, or a lone record, or the groups
+a plan's `keep_together` joins) wholly on one side: `explore`, where slices are searched
+for, or `holdout`, where fixes are tested on data the search never saw (architecture
+section 8). Nothing is cut inside a record or a group; a split only decides which whole
+groups go where.
 
 A sample takes a fixed number of groups from every stratum, for profiling or labelling
 on a budget, and says how many groups each sampled one stands for, so an estimate can
@@ -54,11 +55,16 @@ class _StratifiedPlan(_Frozen):
         seed: Changes which groups are drawn; the same seed always draws the same ones.
         min_groups: A stratum with fewer groups than this is flagged `small` in reports:
             an estimate on it is too noisy to act on alone.
+        keep_together: `meta` keys whose records must be drawn together, besides the
+            records of one group: `[customer]` keeps a customer's recordings on one
+            side of a split, `[source_id]` a test set's duplicates with their originals.
+            Groups joined this way count as one group in every report.
     """
 
     strata: list[dict[str, Any]] = Field(default_factory=list)
     seed: int = 0
     min_groups: int = Field(default=30, ge=1)
+    keep_together: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _valid_axes(self) -> Self:
@@ -138,7 +144,7 @@ def split(
         ValueError: If two records share an id, or a binned value is not a number.
     """
     stratifiers = plan.stratifiers()
-    groups = group_strata(records, stratifiers, features)
+    groups = group_strata(records, stratifiers, features, plan.keep_together)
     names = axis_names(stratifiers)
     held: set[str] = set()
     reports = []
@@ -292,7 +298,7 @@ def sample(
         ValueError: If two records share an id, or a binned value is not a number.
     """
     stratifiers = plan.stratifiers()
-    groups = group_strata(records, stratifiers, features)
+    groups = group_strata(records, stratifiers, features, plan.keep_together)
     names = axis_names(stratifiers)
     drawn: set[str] = set()
     reports = []

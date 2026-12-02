@@ -10,8 +10,11 @@ category from `record.meta`, `bins` cuts a number (from `meta` or from computed
 features) at fixed edges. Your own axis types are registered with `register_stratifier`.
 
 Sampling and splits work on groups, not records: all records cut from one recording
-share a `group_id`, and putting them on both sides of a split would leak. A group's
-stratum is the one most of its records have; `group_strata` says when they disagree.
+share a `group_id`, and putting them on both sides of a split would leak. Records of
+different recordings can leak too: a byte-identical duplicate, the same phrase in several
+conditions, one customer's or one speaker's calls. `keep_together` names `meta` keys
+that join such records into one unit, drawn whole like a group. A unit's stratum is the
+one most of its records have; `group_strata` says when they disagree.
 """
 
 import math
@@ -186,11 +189,15 @@ register_stratifier("bins", BinsConfig, BinsStratifier)
 
 @dataclass(frozen=True)
 class Group:
-    """The records of one group and the stratum it is sampled in.
+    """The records of one unit, drawn whole, and the stratum it is sampled in.
+
+    A unit is one group (see `group_key`), or several joined by `keep_together`.
 
     Attributes:
         key: `group:<group_id>`, or `record:<id>` for a record without a group, so a
-            group id and a record id that happen to be equal never merge.
+            group id and a record id that happen to be equal never merge. A unit of
+            several groups takes the smallest of their keys, so the key does not depend
+            on the order of the records.
         records: Ids of the group's records, in input order.
         stratum: The stratum most of the records have; on a tie, the first in sort order.
         mixed: True if the records do not all have that stratum (e.g. chunks of one
@@ -212,21 +219,27 @@ def group_strata(
     records: Iterable[SampleRecord],
     stratifiers: Sequence[Stratifier],
     features: FeatureValues | None = None,
+    keep_together: Sequence[str] = (),
 ) -> list[Group]:
-    """Collect records into groups and give every group its stratum.
+    """Collect records into units and give every unit its stratum.
 
-    With no stratifiers every group is in the one stratum `()`.
+    With no stratifiers every unit is in the one stratum `()`. Units come in the order
+    their first record does.
 
     Args:
         records: The records to stratify.
         stratifiers: The axes, in the order their labels appear in a stratum.
         features: Computed feature values by record id; a record that is not in it has
             no features, so a feature axis labels it `(missing)`.
+        keep_together: `meta` keys; records with the same value of any of them are one
+            unit, and so is everything joined to them in a chain (see `unit_keys`).
 
     Raises:
         ValueError: If two records share an id, or a binned value is not a number.
     """
+    records = list(records)
     features = features or {}
+    units = unit_keys(records, keep_together)
     members: dict[str, list[tuple[str, Stratum]]] = {}
     seen: set[str] = set()
     for record in records:
@@ -235,8 +248,68 @@ def group_strata(
         seen.add(record.id)
         own = features.get(record.id, {})
         stratum = tuple(axis.label(record, own) for axis in stratifiers)
-        members.setdefault(group_key(record), []).append((record.id, stratum))
+        members.setdefault(units[group_key(record)], []).append((record.id, stratum))
     return [_group(key, pairs) for key, pairs in members.items()]
+
+
+def unit_keys(records: Iterable[SampleRecord], keep_together: Sequence[str]) -> dict[str, str]:
+    """Map every group key to the key of the unit it is drawn in.
+
+    Two groups are one unit when a record of one and a record of the other have the
+    same value of a `keep_together` key, or when a chain of such links joins them
+    (a duplicate of a phrase whose speaker also has other phrases). A record without
+    the key is linked by it to nothing. Values are compared as text, so
+    a customer `7` and `"7"` are one customer.
+
+    Args:
+        records: The records whose groups are joined.
+        keep_together: The `meta` keys that link records.
+
+    Returns:
+        For every group key, the smallest group key of its unit.
+    """
+    parent: dict[str, str] = {}
+    for record in records:
+        group = group_key(record)
+        parent.setdefault(group, group)
+        for key in keep_together:
+            value = record.meta.get(key)
+            if value is not None:
+                _join(parent, group, f"meta:{key}={value}")
+    return {group: _root(parent, group) for group in parent if not group.startswith("meta:")}
+
+
+def _root(parent: dict[str, str], node: str) -> str:
+    """Return the root of a node's set, pointing the nodes on the way at it (union-find).
+
+    Args:
+        parent: Every node's parent; a root is its own parent.
+        node: A node already in `parent`.
+    """
+    root = node
+    while parent[root] != root:
+        root = parent[root]
+    while parent[node] != root:
+        parent[node], node = root, parent[node]
+    return root
+
+
+def _join(parent: dict[str, str], first: str, second: str) -> None:
+    """Merge the sets of two nodes, adding the second if it is new.
+
+    The root of the merged set is the smaller of the two roots, preferring a group
+    key over a `meta:` link node, so a unit's root is always its smallest group key.
+
+    Args:
+        parent: Every node's parent; a root is its own parent.
+        first: A node already in `parent`.
+        second: Any node; a new one starts as its own set.
+    """
+    parent.setdefault(second, second)
+    a, b = _root(parent, first), _root(parent, second)
+    if a != b:
+        low, high = sorted((a, b), key=lambda node: (node.startswith("meta:"), node))
+        parent[high] = low
 
 
 def _group(key: str, pairs: Sequence[tuple[str, Stratum]]) -> Group:
