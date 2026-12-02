@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: 2026-12-01. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the first feature packs (`audio`, `asr_output`) are built; signals, slices, experiments, the agent and the CLI are not yet.
+Status: 2026-12-02. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the feature packs `audio`, `asr_output` and `asr_model`, and the rung-1 signals are built; slices, experiments, the agent and the CLI are not yet.
 
 ---
 
@@ -89,6 +89,8 @@ Most real pipelines have no reference transcripts. paribus uses the best signal 
 | 3 | **Gold labels**: reference transcripts if the user has them, or a small set paribus asks for | human time | paribus chooses which records to label (disagreements, slice boundaries), not a random sample |
 
 A model-specific signal is only as good as the model and runtime that produce it: Whisper turbo in faster-whisper returns `no_speech_prob` 0.0 on every clip, so its usefulness is measured per model and runtime, never assumed from the model family.
+
+Built so far (`engine/signals/`): rung 1. A signal reads one feature row (one channel of one record) and the text the model wrote, and answers twice: a `score` (higher is worse, so reliability can rank rows without a threshold) and a `flag` at its threshold, the yes/no slice search counts; either is None when the signal cannot say, which is no answer, not a healthy row. Each names the symptom it is evidence of (`hallucination`, `high_error`). Built-in types: `threshold` (one feature above or below a value: compression ratio, repetition, words per second of speech, the `asr_model` confidences), `text_without_speech`, `empty_with_speech` and `phrases`; a plugin adds its own with `register_signal`. `config/signals/default.yaml` holds the defaults: Whisper's own thresholds where they exist (compression 2.4, log-probability −1.0, no-speech 0.6), starting points elsewhere.
 
 Every signal has a measured reliability: once some gold labels exist, paribus reports how well each cheaper signal agrees with gold, and weights them accordingly. A finding states which rung it rests on.
 
@@ -411,8 +413,8 @@ paribus/
   src/paribus/
     agent/        graph.py  state.py  guards.py  prompts/
     engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
-                  features/  (feature packs: audio, asr_output; context.py, runner.py)
-                  signals.py  slices.py  impact.py  experiments.py  verifier.py
+                  features/  (feature packs: audio, asr_output, asr_model; context.py, runner.py)
+                  signals/  (rung-1 signals: registry, built-ins)  slices.py  impact.py  experiments.py  verifier.py
     components/   vad/  tagger/  lid/  asr/  (each: protocol and registry in __init__.py,
                   the built-in runtimes, scoring.py for its benchmark)
     fixes/        filters.py  preprocess.py  routing.py
