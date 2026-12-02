@@ -1,0 +1,23 @@
+# Wording that marks a failed run as "out of quota" or "not signed in", matched (case-insensitive
+# regexes) against stderr and the error text of a run that did NOT succeed. The vendors document
+# none of this, so these seeds are guesses: add the real wording after the first real failures.
+quota = [
+    "rate.?limit",
+    "quota",
+    "usage limit",
+    "RESOURCE_EXHAUSTED",
+    "\\b429\\b",
+    "insufficient (credits|balance)",
+    "out of (credits|requests)",
+]
+auth = [
+    "authentication required",
+    "not logged in",
+    "unauthori[sz]ed",
+    "\\b401\\b",
+    "invalid api key",
+]
+
+# Optional per-CLI additions, same keys, e.g.:
+# [backend.codex]
+# quota = ["you've hit your usage limit"]

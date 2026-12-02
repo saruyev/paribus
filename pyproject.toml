@@ -112,7 +112,7 @@ known-first-party = ["paribus_sidecar", "nemo_sidecar"]  # in sidecars/
 python_version = "3.13"
 strict = true
 mypy_path = "src:.:sidecars/sdk/src:sidecars/nemo/src"
-packages = ["paribus", "testsets", "bench", "paribus_sidecar", "nemo_sidecar", "examples"]
+packages = ["paribus", "testsets", "bench", "tools", "paribus_sidecar", "nemo_sidecar", "examples"]
 
 [[tool.mypy.overrides]]
 # These ship no type hints.
