@@ -1,9 +1,10 @@
-"""Share observation tables, interpretable slice rules, and slice statistics.
+"""Share observation tables, slice proposals, interpretable rules, and statistics.
 
-These primitives support measuring and comparing slices without prescribing how
-candidate rules are discovered or how their impact is estimated.
+These primitives support discovering, measuring, and comparing slices without
+estimating their impact.
 """
 
+from paribus.engine.slices.candidates import Constraints, scan_thresholds
 from paribus.engine.slices.frame import Frame, Observation
 from paribus.engine.slices.rules import Condition, Slice
 from paribus.engine.slices.stats import (
@@ -17,9 +18,11 @@ from paribus.engine.slices.stats import (
     select_distinct,
     slice_stats,
 )
+from paribus.engine.slices.tree import fit_tree
 
 __all__ = [
     "Condition",
+    "Constraints",
     "Frame",
     "Observation",
     "OverlapMatrix",
@@ -29,7 +32,9 @@ __all__ = [
     "benjamini_hochberg",
     "check_mask",
     "correct",
+    "fit_tree",
     "overlaps",
+    "scan_thresholds",
     "select_distinct",
     "slice_stats",
 ]
