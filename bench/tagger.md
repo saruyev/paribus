@@ -312,6 +312,32 @@ itself on a background-only clip.
 - **`run.json`**: grid, target, pool, counts (`judged`, `unpaired`, `not_run`), code
   and machine.
 
+## What the runs found
+
+On the T0 sets (MUSAN music and noise under LibriSpeech-style speech), see `make
+bench-tagger` and `make bench-tagger-classes`:
+
+- **Music is easy** for both taggers, even at SNR 20 (found 0.96-0.98).
+- **Noise is weak** for both: about half of the noise under speech is found, and 35-40%
+  of noise-alone clips reach the threshold. Per class, the misses are mostly classes
+  already in `noise` (vehicle, zipper, tapping, keyboard, beeps) rising by 0.01-0.05,
+  below the margin: the models hear the noise, with low confidence. Changing the groups
+  cannot fix that; an SNR estimate is the noise signal to use.
+- **One gap in the groups was real:** non-voice body sounds (footsteps, running, chewing,
+  biting, stomach rumble, heartbeat, hands) were in no group. Adding them to `noise`
+  raised found noise by about a point overall, 5 on noise alone and 2-7 on stereo, with
+  no change in confusion or on music. Voice-like sounds (breathing, sighs, coughs,
+  laughter) stay out: on real recordings they come from the speaker.
+- **Some MUSAN "noise" files are music** (wind chimes, bells, a synth): the taggers call
+  them music, and the bench counts that as a missed noise. Read a noise `found_rate`
+  with that in mind.
+
+| noise found_rate, pool max | mn10 before | mn10 after | AST before | AST after |
+|---|---|---|---|---|
+| components, all | 0.489 | 0.498 | 0.567 | 0.576 |
+| components, only_noise | 0.30 | 0.35 | 0.35 | 0.40 |
+| stereo, noise_snr10 | 0.683 | 0.700 | 0.700 | 0.767 |
+
 ## Shipped grids
 
 - `grids/tagger-t0.yaml`: EfficientAT `mn10_as` against AST, each pooled by `max` and by
