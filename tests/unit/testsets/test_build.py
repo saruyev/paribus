@@ -11,7 +11,7 @@ import pytest
 
 from paribus.engine.data import ManifestConfig, ManifestSource
 from testsets import Clip, OpContext, Operation, Range, register_op
-from testsets.build import PhrasePool, _Context, build
+from testsets.build import PhrasePool, _Context, _window, build
 from testsets.recipe import Concat, Duplicates, Insert, PoolPhrase, Recipe
 
 _RATE = 16000
@@ -789,3 +789,22 @@ def _folder(root: Path, language: str) -> dict[str, Any]:
         "transcripts": "reference",
         "language": language,
     }
+
+
+def test_window_keeps_the_middle_of_a_long_background() -> None:
+    """A 10 s clip capped at 4 s keeps seconds 3 to 7, as its own copy."""
+    samples = np.arange(10 * _RATE, dtype=np.float32)[None, :]
+    clip = Clip(samples, _RATE, [[]])
+
+    window = _window(clip, 4.0)
+
+    assert window.frames == 4 * _RATE
+    assert window.samples[0, 0] == 3 * _RATE
+    assert not np.shares_memory(window.samples, samples)
+
+
+def test_window_leaves_a_short_background_whole() -> None:
+    """A clip no longer than the cap is used as it is."""
+    clip = Clip(np.zeros((1, 2 * _RATE), dtype=np.float32), _RATE, [[]])
+
+    assert _window(clip, 4.0) is clip

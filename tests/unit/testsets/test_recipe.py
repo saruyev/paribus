@@ -187,6 +187,14 @@ def test_background_license_filter_needs_both_settings(tmp_path: Path) -> None:
         load_recipe(_recipe(tmp_path, backgrounds=backgrounds))
 
 
+def test_background_max_seconds_must_be_positive(tmp_path: Path) -> None:
+    """A window of 0 s would leave every background clip empty."""
+    backgrounds = {"music": {**_BACKGROUNDS["music"], "max_seconds": 0}}
+
+    with pytest.raises(ValidationError, match="max_seconds"):
+        load_recipe(_recipe(tmp_path, backgrounds=backgrounds))
+
+
 def test_source_configs_are_validated_like_build_source(tmp_path: Path) -> None:
     """A typo inside a source config fails when the recipe is loaded, not mid-build."""
     speech = {**_SPEECH, "source": {**_SPEECH["source"], "rooot": "x"}}

@@ -666,11 +666,26 @@ def _load_pool(background: Background, sample_rate: int | None) -> Pool:
             continue
         audio = load_audio(record, sample_rate)
         clip = Clip(audio.mono()[None, :], audio.sample_rate, [[]])
+        if background.max_seconds is not None:
+            clip = _window(clip, background.max_seconds)
         clips.append((f"{source.name}/{record.id}", clip))
         licenses[license_name] += 1
     if not clips:
         raise ValueError(f"background source {source.name!r} has no clip with an allowed license")
     return Pool(clips=clips, licenses=licenses)
+
+
+def _window(clip: Clip, seconds: float) -> Clip:
+    """Keep `seconds` from the middle of a background clip; a shorter clip stays whole.
+
+    The copy matters: a slice would keep the whole decoded song alive in memory.
+    """
+    frames = round(seconds * clip.sample_rate)
+    if clip.frames <= frames:
+        return clip
+    start = (clip.frames - frames) // 2
+    samples = clip.samples[:, start : start + frames].copy()
+    return Clip(samples, clip.sample_rate, [[]])
 
 
 @dataclass(frozen=True)
