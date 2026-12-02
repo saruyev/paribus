@@ -18,6 +18,7 @@ from paribus.engine.strata import (
     group_key,
     group_strata,
     register_stratifier,
+    unit_keys,
 )
 from paribus.engine.types import MetaValue, SampleRecord
 
@@ -158,6 +159,64 @@ def test_group_strata_without_axes_puts_everything_in_one_stratum() -> None:
     groups = group_strata([_record("a"), _record("b")], [])
 
     assert [group.stratum for group in groups] == [(), ()]
+
+
+def test_unit_keys_join_groups_through_a_chain_of_shared_values() -> None:
+    """A duplicate links to its original, the original to its speaker's other phrase."""
+    records = [
+        _record("dup", source_id="p1"),
+        _record("orig", source_id="p1", speaker="s1"),
+        _record("other", source_id="p2", speaker="s1"),
+        _record("alone", source_id="p3", speaker="s2"),
+    ]
+
+    units = unit_keys(records, ["source_id", "speaker"])
+
+    assert units == {
+        "record:dup": "record:dup",
+        "record:orig": "record:dup",
+        "record:other": "record:dup",
+        "record:alone": "record:alone",
+    }
+
+
+def test_unit_keys_do_not_depend_on_record_order() -> None:
+    """A unit takes its smallest group key, whichever record comes first."""
+    records = [_record("b", "g2", customer=1), _record("a", "g1", customer="1"), _record("c")]
+
+    forward = unit_keys(records, ["customer"])
+
+    assert forward == unit_keys(list(reversed(records)), ["customer"])
+    assert forward == {"group:g2": "group:g1", "group:g1": "group:g1", "record:c": "record:c"}
+
+
+def test_unit_keys_leave_records_without_the_key_alone() -> None:
+    """Records without the key are not linked to each other by its absence."""
+    records = [_record("a"), _record("b"), _record("c", speaker="s"), _record("d", speaker="s")]
+
+    units = unit_keys(records, ["speaker"])
+
+    assert units == {
+        "record:a": "record:a",
+        "record:b": "record:b",
+        "record:c": "record:c",
+        "record:d": "record:c",
+    }
+
+
+def test_group_strata_draws_joined_groups_as_one_unit() -> None:
+    """Groups joined by `keep_together` become one unit with all their records."""
+    axes = [build_stratifier({"type": "meta", "key": "codec"})]
+    records = [
+        _record("a1", "a", codec="opus", customer="x"),
+        _record("b1", "b", codec="opus", customer="x"),
+        _record("c1", "c", codec="mulaw", customer="y"),
+    ]
+
+    joined, lone = group_strata(records, axes, keep_together=["customer"])
+
+    assert (joined.key, joined.records, joined.stratum) == ("group:a", ("a1", "b1"), ("opus",))
+    assert (lone.key, lone.records) == ("group:c", ("c1",))
 
 
 def test_group_strata_rejects_duplicate_ids() -> None:

@@ -189,3 +189,31 @@ def test_sample_plan_needs_a_positive_size() -> None:
         SamplePlan()  # type: ignore[call-arg]
     with pytest.raises(ValidationError, match="per_stratum"):
         SamplePlan(per_stratum=0)
+
+
+def test_keep_together_puts_a_duplicate_on_its_originals_side() -> None:
+    """With `keep_together: [source_id]`, a copy never lands across the split from its original."""
+    records = [
+        _record(f"{name}-{item}", source_id=f"p{item}")
+        for item in range(40)
+        for name in ("orig", "dup")
+    ]
+    plan = SplitPlan(keep_together=["source_id"])
+
+    result = split(records, plan)
+
+    held = set(result.holdout)
+    assert all((f"orig-{item}" in held) == (f"dup-{item}" in held) for item in range(40))
+    assert result.strata[0].groups == 40
+
+
+def test_keep_together_counts_joined_groups_once_in_a_sample() -> None:
+    """A sample draws joined groups whole, and its report counts them as one group."""
+    records = [_record(f"r{item}", speaker=f"s{item % 5}") for item in range(20)]
+    plan = SamplePlan(per_stratum=2, keep_together=["speaker"])
+
+    result = sample(records, plan)
+
+    (report,) = result.strata
+    assert (report.groups, report.sampled_groups, report.sampled_records) == (5, 2, 8)
+    assert report.weight == 2.5
