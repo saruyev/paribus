@@ -52,15 +52,22 @@ inserts:
     duration: [1.5, 7]
 
 backgrounds:
+  # 428 MUSAN music tracks (the `other` split; ND and unlicensed tracks are already out).
+  # Each track's license is in its row; the exact CC version is in the dataset's
+  # licenses/<subset>.LICENSE. Whole songs, so only a minute from each one's middle.
   music:
     source:
       type: hf
       name: musan_music
-      dataset: Akiki-AI/akiki-vad-silero623-v1-musan-music-cc-by-3.0
-      revision: 20f2d02ac697dc7bb56bed8e7c2012072ea3fa20
-      split: train
-      id_column: sample_id
-      license: CC-BY-3.0
+      dataset: binhpham/musan-music
+      revision: 8cec1d8c957de7899af008b6cf9169d5e6953fc1
+      split: other
+      id_column: name
+      meta_columns: [license]
+      license: per-recording
+    license_column: license
+    licenses: [CC BY, CC BY-SA, public domain]
+    max_seconds: 60
   noise:
     source:
       type: hf

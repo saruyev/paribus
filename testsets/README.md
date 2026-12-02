@@ -132,7 +132,13 @@ backgrounds:
     source: {type: hf, dataset: ..., revision: ..., split: train, license: mixed}
     license_column: audio_license     # meta key holding each clip's own license
     licenses: [CC-BY-4.0, public-domain]
+    max_seconds: 60                   # keep a minute from the middle of each clip
 ```
+
+The whole pool is decoded into memory once per build. A pool of full songs runs to
+hours of audio, so `max_seconds` keeps only that many seconds from the middle of each
+clip, past intros and fade-outs. It does not depend on the seed. Leave it out to keep
+whole clips.
 
 The shipped recipes in `recipes/` are ready-made examples of both.
 
@@ -751,7 +757,8 @@ What to do with it:
   180 FLEURS phrases (Spanish, German, Russian), each in one of 8 slices: 45% clean, 10%
   padded with silence, 5% with a noise floor, 10% music at 5 dB, 10% noise at 0 dB, 10%
   telephone, 5% quiet, 5% English inserted into the other languages; plus 40 clips
-  without speech and 5% exact duplicates, about 540 records. LibriSpeech records carry
+  without speech and 5% exact duplicates, about 540 records. Music comes from 428 MUSAN
+  tracks (CC BY, CC BY-SA, public domain), a minute from each. LibriSpeech records carry
   `meta.speaker`; split it with `keep_together: [source_id, speaker]`.
 
 Every revision in them is pinned to a commit sha, so they build the same sets anywhere.

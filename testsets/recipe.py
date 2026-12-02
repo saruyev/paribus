@@ -173,11 +173,16 @@ class Background(_Model):
             licenses (MUSAN does). Needed when `licenses` is set.
         licenses: Allowed values of `license_column`; clips with any other license are
             left out of the pool.
+        max_seconds: Keep only this many seconds from the middle of each clip. The pool
+            is held in memory, so a pool of whole songs (hours of audio) needs a cap; the
+            middle skips intros and fade-outs, and does not depend on the seed. None
+            keeps whole clips.
     """
 
     source: SourceSettings
     license_column: str | None = None
     licenses: list[str] | None = None
+    max_seconds: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _licenses_need_a_column(self) -> Self:
