@@ -65,7 +65,7 @@ Example finding:
 | Concept | Meaning |
 |---|---|
 | **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, track, channel, metadata, the reference (plain or timed, `reference_segments`) and the pipeline's output if known |
-| **Group** | the records of one recording (`group_id`, each with its `offset`): the pieces a pipeline sends it in, and the tracks of a multi-track file; a recording is scored and compared as a whole |
+| **Group** | the records of one recording (`group_id`, each with its `offset`): the pieces a pipeline sends it in, and the tracks of a multi-track file; a recording is scored and compared as a whole. Splits and samples draw groups whole; a plan's `keep_together` (meta keys) also joins groups of different recordings that would leak across a split (one customer, one speaker, duplicates), without making them one recording |
 | **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale); in a recording's merged transcript each segment names its speaker, `(track, channel)` |
 | **Symptom** | the problem in the user's words, mapped to one or more signals |
 | **Signal** | a per-record judgement that the symptom is present, with its source and reliability (section 4) |

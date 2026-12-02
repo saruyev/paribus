@@ -25,6 +25,7 @@ speech:
       meta_columns: [sex]
       language: en
       license: CC-BY-4.0
+    speaker_by: id_head  # 1089-134686-0000 -> meta.speaker librispeech_en/1089
     take: 300
     duration: [2, 20]
   - source: &fleurs

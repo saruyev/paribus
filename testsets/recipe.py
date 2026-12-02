@@ -139,6 +139,13 @@ class SpeechInput(_Model):
         concat: Join phrases into long clips before any condition is applied.
         dialogue: Pair speakers into two-channel dialogues before any condition; not
             together with `concat`.
+        speaker_by: Write each phrase's speaker to `meta.speaker`, as
+            `<source name>/<speaker>`, so a split can keep a speaker's records on one
+            side (`keep_together: [speaker]`). `id_head` takes the record id up to its
+            first `speaker_separator` (`1089-134686-0000` -> `1089`, the LibriSpeech
+            speaker); any other value is a `meta` key that names the speaker. None
+            writes no speaker, for sources that do not say who speaks (FLEURS).
+        speaker_separator: Separator for `id_head`.
     """
 
     source: SourceSettings
@@ -146,6 +153,8 @@ class SpeechInput(_Model):
     duration: Duration | None = None
     concat: Concat | None = None
     dialogue: Dialogue | None = None
+    speaker_by: str | None = None
+    speaker_separator: str = Field(default="-", min_length=1)
 
     @model_validator(mode="after")
     def _one_way_to_join(self) -> Self:

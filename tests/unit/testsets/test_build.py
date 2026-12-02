@@ -593,6 +593,51 @@ def _dialogue_recipe(root: Path, take: int = 1, **dialogue: Any) -> Recipe:
     )
 
 
+def _talkers_recipe(root: Path, speaker_by: str | None) -> Recipe:
+    """A recipe that takes all six talker phrases as they are, naming speakers by `speaker_by`."""
+    return Recipe.model_validate(
+        {
+            "name": "talks",
+            "seed": 5,
+            "speech": [
+                {
+                    "source": {"type": "folder", "root": str(root), "license": "CC0-1.0"},
+                    "take": 6,
+                    "speaker_by": speaker_by,
+                }
+            ],
+            "conditions": [{"name": "clean"}],
+        }
+    )
+
+
+def test_speaker_by_id_head_writes_the_speaker_with_its_source(
+    talkers: Path, tmp_path: Path
+) -> None:
+    """Each record says who speaks, prefixed by the source so corpora never share a speaker."""
+    rows = _rows(build(_talkers_recipe(talkers, "id_head"), tmp_path / "out"))
+
+    speakers = {row["meta"]["source_id"]: row["meta"]["speaker"] for row in rows}
+    assert speakers == {
+        f"talkers/{speaker}-0-{number}": f"talkers/{speaker}"
+        for speaker in ["11", "22"]
+        for number in range(3)
+    }
+
+
+def test_without_speaker_by_no_speaker_is_written(talkers: Path, tmp_path: Path) -> None:
+    """A source that does not say who speaks gets no `meta.speaker`, not a made-up one."""
+    rows = _rows(build(_talkers_recipe(talkers, None), tmp_path / "out"))
+
+    assert all("speaker" not in row["meta"] for row in rows)
+
+
+def test_speaker_by_a_missing_meta_key_fails(talkers: Path, tmp_path: Path) -> None:
+    """Naming speakers by a column the source does not have is an error, not a silent gap."""
+    with pytest.raises(ValueError, match="has no meta 'reader'"):
+        build(_talkers_recipe(talkers, "reader"), tmp_path / "out")
+
+
 def test_dialogue_puts_each_speaker_on_its_own_channel(talkers: Path, tmp_path: Path) -> None:
     """Turns alternate 0.5 s apart; each channel record has its own truth, text and speaker.
 

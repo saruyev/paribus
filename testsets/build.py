@@ -359,19 +359,38 @@ def _candidates(speech: SpeechInput, sample_rate: int | None, mono: bool) -> lis
             continue
         if spans is None:  # no ground truth from the source: the whole phrase is speech
             clip = replace(clip, speech=[[(0.0, clip.seconds)]])
-        candidates.append(
-            Phrase(
-                key=f"{source.name}/{record.id}",
-                record_id=record.id,
-                language=record.language,
-                reference=record.reference,
-                clip=clip,
-                truth="alignment" if spans is not None else "utterance_bounds",
-                meta=dict(record.meta),
-                origin=record.audio if unchanged else None,
-            )
+        phrase = Phrase(
+            key=f"{source.name}/{record.id}",
+            record_id=record.id,
+            language=record.language,
+            reference=record.reference,
+            clip=clip,
+            truth="alignment" if spans is not None else "utterance_bounds",
+            meta=dict(record.meta),
+            origin=record.audio if unchanged else None,
         )
+        candidates.append(_with_speaker(phrase, speech, source.name))
     return candidates
+
+
+def _with_speaker(phrase: Phrase, speech: SpeechInput, source: str) -> Phrase:
+    """Add `meta.speaker` (`<source>/<speaker>`) when the input names speakers.
+
+    The source name keeps two sources' speakers apart: speaker 19 of LibriSpeech and
+    speaker 19 of another corpus are not one person, and must not be split together.
+
+    Args:
+        phrase: A phrase just read from the input.
+        speech: The input's settings, with `speaker_by`.
+        source: The input's source name.
+
+    Raises:
+        ValueError: If naming speakers by a `meta` key the phrase does not have.
+    """
+    if speech.speaker_by is None:
+        return phrase
+    speaker = speaker_of(phrase, speech.speaker_by, speech.speaker_separator)
+    return replace(phrase, meta={**phrase.meta, "speaker": f"{source}/{speaker}"})
 
 
 @dataclass(frozen=True)
@@ -482,8 +501,9 @@ class _Dialogues:
         With an odd number of speakers, the one left over takes part in no dialogue.
         """
         speakers: dict[str, list[Phrase]] = {}
+        by, separator = self.dialogue.speaker_by, self.dialogue.separator
         for phrase in phrases:
-            speakers.setdefault(self._speaker_of(phrase), []).append(phrase)
+            speakers.setdefault(speaker_of(phrase, by, separator), []).append(phrase)
         names = sorted(speakers)
         order = [names[index] for index in self.rng.permutation(len(names))]
         made: list[Phrase] = []
@@ -562,17 +582,23 @@ class _Dialogues:
             voices=voices,
         )
 
-    def _speaker_of(self, phrase: Phrase) -> str:
-        """The phrase's speaker: the head of its id, or a value from its metadata.
 
-        Raises:
-            ValueError: If naming speakers by a `meta` key the phrase does not have.
-        """
-        if self.dialogue.speaker_by == "id_head":
-            return phrase.record_id.split(self.dialogue.separator, 1)[0]
-        if self.dialogue.speaker_by not in phrase.meta:
-            raise ValueError(f"phrase {phrase.key} has no meta {self.dialogue.speaker_by!r}")
-        return str(phrase.meta[self.dialogue.speaker_by])
+def speaker_of(phrase: Phrase, by: str, separator: str) -> str:
+    """The phrase's speaker: the head of its id, or a value from its metadata.
+
+    Args:
+        phrase: The phrase whose speaker is wanted.
+        by: `id_head` for the record id up to the first `separator`, or a `meta` key.
+        separator: Separator for `id_head`.
+
+    Raises:
+        ValueError: If naming speakers by a `meta` key the phrase does not have.
+    """
+    if by == "id_head":
+        return phrase.record_id.split(separator, 1)[0]
+    if by not in phrase.meta:
+        raise ValueError(f"phrase {phrase.key} has no meta {by!r}")
+    return str(phrase.meta[by])
 
 
 def _end(turns: list[tuple[int, float, Phrase]]) -> float:
