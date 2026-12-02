@@ -22,7 +22,7 @@ _CONDITION = re.compile(
     r"\s*([a-z][a-z0-9_]*)\s*(<=|>=|==|!=|<|>)\s*"
     r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s<>=!'\"]+)"
 )
-_SEPARATOR = re.compile(r"\s+and\s+", re.IGNORECASE)
+_SEPARATOR = re.compile(r"\s+and(?:\s+|\Z)", re.IGNORECASE)
 _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z")
 _WORD = re.compile(r"[\w-]+\Z")
 
@@ -147,7 +147,7 @@ class Slice:
             The parsed slice, preserving the conditions' original order.
 
         Raises:
-            ValueError: If any part of the rule is missing or malformed.
+            ValueError: If any part is missing or malformed, including after a trailing ``and``.
         """
         conditions: list[Condition] = []
         rest = text.strip()

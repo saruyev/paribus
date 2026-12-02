@@ -41,6 +41,53 @@ def _frame(flags: Sequence[bool | None], groups: list[str] | None = None) -> Fra
     )
 
 
+def test_check_mask_public_validation() -> None:
+    """The public validator preserves valid masks and rejects malformed vectors."""
+    from paribus.engine.slices import check_mask
+    from paribus.engine.slices.stats import check_mask as stats_check_mask
+
+    assert check_mask is stats_check_mask
+    mask = np.array([True, False])
+    assert check_mask(mask, 2) is mask
+    np.testing.assert_array_equal(check_mask([True, False], 2), mask)  # type: ignore[arg-type]
+    assert check_mask(np.array([], dtype=bool), 0).shape == (0,)
+    for invalid in (np.array([True]), np.array([1, 0]), np.array([[True, False]]), np.array(True)):
+        with pytest.raises(ValueError, match="one-dimensional Boolean array of the frame length"):
+            check_mask(invalid, 2)
+
+
+def test_statistics_use_public_mask_validator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All mask-consuming statistics use the shared public validator.
+
+    Args:
+        monkeypatch: Fixture for recording validator calls.
+    """
+    from paribus.engine.slices import stats
+
+    original = stats.check_mask
+    calls: list[int] = []
+
+    def record(mask: np.ndarray, length: int) -> np.ndarray:
+        """Record a validation and return the original validator's result.
+
+        Args:
+            mask: Boolean membership vector.
+            length: Expected vector length.
+
+        Returns:
+            The validated mask.
+        """
+        calls.append(length)
+        return original(mask, length)
+
+    monkeypatch.setattr(stats, "check_mask", record)
+    mask = np.array([True, False])
+    slice_stats(_frame([True, False]), mask, StatsConfig(bootstrap=0))
+    overlaps([mask], mask)
+    select_distinct([mask], 0.5)
+    assert calls == [2, 2, 2]
+
+
 def test_rates_z_and_missing_answers() -> None:
     """Support counts all rows; rates and the pooled z test use only answered rows."""
     assert StatsConfig() == StatsConfig(bootstrap=1000, seed=0, alpha=0.05)

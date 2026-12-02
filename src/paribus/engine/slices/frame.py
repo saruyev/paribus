@@ -54,7 +54,7 @@ class Frame:
 
     Attributes:
         keys: Row keys, in input order.
-        specs: Feature declarations indexed by name, in declaration order.
+        specs: Read-only feature declarations indexed by name, in declaration order.
         group_codes: Group index for each row, assigned in first-appearance order.
         n_groups: Number of distinct groups.
         answered: Whether the signal answered for each row.
@@ -62,7 +62,7 @@ class Frame:
     """
 
     def __init__(self, rows: Sequence[Observation], specs: Sequence[FeatureSpec]) -> None:
-        """Validate and columnize rows against their feature declarations.
+        """Validate and columnize rows against a snapshot of their feature declarations.
 
         Args:
             rows: Nonempty observations in the desired column order.
@@ -74,11 +74,12 @@ class Frame:
         """
         if not rows:
             raise ValueError("frame needs nonempty rows")
-        self._specs: dict[str, FeatureSpec] = {}
+        declarations: dict[str, FeatureSpec] = {}
         for spec in specs:
-            if spec.name in self._specs:
+            if spec.name in declarations:
                 raise ValueError(f"duplicate feature declaration: {spec.name!r}")
-            self._specs[spec.name] = spec
+            declarations[spec.name] = spec
+        self._specs = MappingProxyType(declarations)
 
         self._keys = [row.key for row in rows]
         if len(set(self._keys)) != len(self._keys):
@@ -131,13 +132,13 @@ class Frame:
         return self._keys.copy()
 
     @property
-    def specs(self) -> dict[str, FeatureSpec]:
-        """Return feature declarations indexed by name.
+    def specs(self) -> Mapping[str, FeatureSpec]:
+        """Return read-only feature declarations indexed by name.
 
         Returns:
-            A copy of the declarations, preserving their order.
+            The shared read-only mapping of declarations, preserving their order.
         """
-        return self._specs.copy()
+        return self._specs
 
     @property
     def answered(self) -> NDArray[np.bool_]:

@@ -72,7 +72,7 @@ class SliceStats:
     q_value: float | None = None
 
 
-def _mask(mask: _Mask, length: int) -> _Mask:
+def check_mask(mask: _Mask, length: int) -> _Mask:
     """Validate a one-dimensional Boolean mask without silently coercing values.
 
     Args:
@@ -197,7 +197,7 @@ def slice_stats(frame: Frame, mask: _Mask, config: StatsConfig) -> SliceStats:
         ValueError: If the mask is not Boolean and aligned with the frame.
     """
     row_count = len(frame.answered)
-    mask = _mask(mask, row_count)
+    mask = check_mask(mask, row_count)
     cells = _cells(frame, mask)
     totals = cells.sum(axis=0)
     inside, outside, lift = _estimates(totals)
@@ -308,7 +308,7 @@ def overlaps(masks: Sequence[_Mask], symptomatic: _Mask) -> OverlapMatrix:
     if symptom_array.ndim != 1 or symptom_array.dtype != np.bool_:
         raise ValueError("symptomatic must be a one-dimensional Boolean array")
     length = len(symptom_array)
-    checked = [_mask(mask, length) for mask in masks]
+    checked = [check_mask(mask, length) for mask in masks]
     count = len(checked)
     jaccard = np.zeros((count, count), dtype=np.float64)
     containment = np.zeros((count, count), dtype=np.float64)
@@ -346,7 +346,7 @@ def select_distinct(masks: Sequence[_Mask], max_jaccard: float) -> list[int]:
     if not 0 <= max_jaccard <= 1:
         raise ValueError("max_jaccard must be between 0 and 1")
     length = np.asarray(masks[0]).size if masks else 0
-    checked = [_mask(mask, length) for mask in masks]
+    checked = [check_mask(mask, length) for mask in masks]
     sizes = [int(mask.sum()) for mask in checked]
     selected: list[int] = []
     for i, mask in enumerate(checked):

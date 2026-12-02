@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError, fields
 from inspect import signature
+from types import MappingProxyType
 from typing import get_type_hints
 
 import numpy as np
@@ -93,6 +94,26 @@ def test_observation_is_immutable_and_copies_mappings() -> None:
         row.symptom = True  # type: ignore[misc]
     with pytest.raises(TypeError):
         row.features["x"] = 3  # type: ignore[index]
+
+
+def test_specs_are_a_cached_read_only_snapshot(specs: list[FeatureSpec]) -> None:
+    """Declarations retain their order and cannot be changed through the public mapping.
+
+    Args:
+        specs: Feature declarations to snapshot.
+    """
+    frame = Frame([Observation("a", "a", {}, None)], specs)
+    declarations = frame.specs
+    assert isinstance(declarations, MappingProxyType)
+    assert declarations is frame.specs
+    assert list(declarations) == [spec.name for spec in specs]
+    with pytest.raises(TypeError):
+        declarations["ratio"] = specs[0]  # type: ignore[index]
+    with pytest.raises(TypeError):
+        del declarations["ratio"]  # type: ignore[attr-defined]
+    specs.clear()
+    assert list(frame.specs) == ["ratio", "count", "active", "codec"]
+    assert frame.column("ratio").shape == (1,)
 
 
 def test_observation_signature_and_defaults() -> None:

@@ -62,6 +62,36 @@ def test_missing_values_never_match_inequality(frame: Frame) -> None:
     )
 
 
+def test_specs_accessed_once_per_condition(frame: Frame, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each condition fetches feature declarations only once when evaluated.
+
+    Args:
+        frame: Feature table to evaluate.
+        monkeypatch: Fixture for recording property access.
+    """
+    original = vars(Frame)["specs"].fget
+    assert original is not None
+    calls = 0
+
+    def recorded_specs(instance: Frame) -> object:
+        """Record a declaration lookup and return the original mapping.
+
+        Args:
+            instance: Frame whose declarations are requested.
+
+        Returns:
+            The frame's feature declarations.
+        """
+        nonlocal calls
+        calls += 1
+        return original(instance)
+
+    monkeypatch.setattr(Frame, "specs", property(recorded_specs))
+    rule = Slice((Condition("score", ">=", 0), Condition("music", "==", False)))
+    np.testing.assert_array_equal(rule.mask(frame), [False, True, False])
+    assert calls == len(rule.conditions)
+
+
 def test_nan_never_matches_inequality() -> None:
     """An explicit NaN is unknown, not evidence that a feature differs from a threshold."""
     frame = Frame(
@@ -107,6 +137,25 @@ def test_conjunction_and_round_trip(frame: Frame) -> None:
 def test_bad_rules_report_the_bad_part(text: str) -> None:
     """Malformed input cannot silently produce a partially parsed conjunction."""
     with pytest.raises(ValueError):
+        Slice.parse(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "score == 1 and",
+        "score == 1 AND   ",
+        "score == 1\tAnD\n",
+        "score == 1 and music == true and",
+    ],
+)
+def test_trailing_and_reports_missing_condition(text: str) -> None:
+    """A trailing conjunction reports its missing condition, regardless of spacing.
+
+    Args:
+        text: Rule ending with a conjunction and no following condition.
+    """
+    with pytest.raises(ValueError, match=r"^missing condition after 'and'$"):
         Slice.parse(text)
 
 
