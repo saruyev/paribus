@@ -1,7 +1,7 @@
 """Local-model backends: Claude Code and opencode driven by an Ollama model.
 
 They cost nothing per run, so they are never in the default chain: pick them with `--only`
-(`ollama-glm`, `opencode-glm`, ...). Both harnesses run the same prompt against the same
+(`opencode-qwen3-coder`, ...). Both harnesses run the same prompt against the same
 worktree as the paid CLIs and are held to the same guards. Flags come from the Ollama and
 opencode docs (2026-12-03) and have not been run yet: the parsers are tolerant and the first
 smoke run decides what to fix.
@@ -15,16 +15,15 @@ from pathlib import Path
 from tools.delegate.backends import Backend, Completed, Invocation, Parsed, register
 from tools.delegate.builtin import _json_lines, _json_object, _str
 
-# Registry suffix -> Ollama model tag. Add a line to benchmark another model.
+# Registry suffix -> Ollama model tag. Add a line to benchmark another model. glm-4.7-flash and
+# devstral-small-2 do not load on the Mac's Ollama 0.40.19, so they are not here.
 MODELS = {
-    "glm": "glm-4.7-flash",
     "qwen3-coder": "qwen3-coder:30b",
     "gpt-oss": "gpt-oss:20b",
+    "qwen3": "qwen3.8:27b",
 }
 GIT_WRITES = ("commit", "push", "checkout", "switch", "reset", "rebase")
 CLAUDE_TOOLS = "Bash Edit Write Read Glob Grep"
-OPENCODE_CONTEXT = 65536
-OPENCODE_OUTPUT = 8192
 
 
 def _claude_build(model: str, prompt: str, workdir: Path) -> Invocation:
@@ -50,34 +49,15 @@ def _claude_parse(done: Completed) -> Parsed:
     return Parsed(ok=ok, answer=_str(data.get("result")), error="" if ok else json.dumps(data))
 
 
-def opencode_config(model: str) -> str:
-    """Return the inline opencode config for a run: Ollama context size and git deny rules.
-
-    Args:
-        model: Ollama model tag.
-
-    Returns:
-        JSON text for `OPENCODE_CONFIG_CONTENT`; nothing is written into the worktree, which
-        the guards would flag.
-    """
-    rules = [
-        {"action": "shell", "resource": f"git {verb} *", "effect": "deny"} for verb in GIT_WRITES
-    ]
-    limit = {"context": OPENCODE_CONTEXT, "output": OPENCODE_OUTPUT}
-    config = {
-        "$schema": "https://opencode.ai/config.json",
-        "providers": {"ollama": {"models": {model: {"limit": limit}}}},
-        "permissions": rules,
-    }
-    return json.dumps(config)
-
-
 def _opencode_build(model: str, prompt: str, workdir: Path) -> Invocation:
-    """Build opencode on an Ollama model; `env` injects config, as the runner filters env."""
-    argv = (
-        "env", f"OPENCODE_CONFIG_CONTENT={opencode_config(model)}",
-        "opencode", "run", "--model", f"ollama/{model}", "--format", "json", "--auto", prompt,
-    )  # fmt: skip
+    """Build opencode on an Ollama model.
+
+    opencode v2.4.3 finds the local Ollama by itself and ignores `OPENCODE_CONFIG_CONTENT`
+    (checked on the Mac), so there is no config and no deny rules: `--auto` approves everything
+    and the runner's guards (HEAD unmoved, no branch, allowed paths) are the safety net. The
+    context length is the Ollama server's `OLLAMA_CONTEXT_LENGTH`.
+    """
+    argv = ("opencode", "run", "--model", f"ollama/{model}", "--format", "json", "--auto", prompt)
     return Invocation(argv=argv, cwd=workdir)
 
 
