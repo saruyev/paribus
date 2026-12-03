@@ -56,3 +56,15 @@ def test_branch_is_a_violation(repo: Path, spec: Spec, tmp_path: Path) -> None:
     snap = guards.create_worktree(repo, tree)
     subprocess.run(("git", "checkout", "-q", "-b", "sneaky"), cwd=tree, check=True)
     assert [v.kind for v in guards.check(tree, snap, spec)] == ["branch"]
+
+
+def test_create_worktree_from_past_revision(repo: Path, tmp_path: Path) -> None:
+    """`rev` starts the worktree from an older commit, and the snapshot records it."""
+    first = guards.git(repo, "rev-parse", "HEAD")
+    (repo / "later.txt").write_text("later\n")
+    guards.git(repo, "add", ".")
+    guards.git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "2")
+    tree = tmp_path / "old"
+    snap = guards.create_worktree(repo, tree, first)
+    assert snap.head == first
+    assert not (tree / "later.txt").exists()

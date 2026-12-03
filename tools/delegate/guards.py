@@ -57,17 +57,19 @@ def git(cwd: Path, *args: str) -> str:
     return done.stdout.rstrip()
 
 
-def create_worktree(repo: Path, dest: Path) -> Snapshot:
-    """Create a detached worktree of the repository's HEAD.
+def create_worktree(repo: Path, dest: Path, rev: str = "HEAD") -> Snapshot:
+    """Create a detached worktree of a revision of the repository.
 
     Args:
         repo: The repository to branch from.
         dest: Directory for the worktree; it must not exist.
+        rev: Commit-ish to check out, HEAD by default; a past commit lets a finished task be
+            replayed from the state it started in.
 
     Returns:
         The snapshot to compare against later.
     """
-    head = git(repo, "rev-parse", "HEAD")
+    head = git(repo, "rev-parse", rev)
     git(repo, "worktree", "add", "--detach", str(dest), head)
     return Snapshot(head=head)
 

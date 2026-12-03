@@ -49,12 +49,14 @@ class RunConfig:
         timeout_s: Wall-clock limit per attempt; most CLIs have no timeout of their own.
         verify_timeout_s: Limit for each setup and acceptance command.
         limits: Quota and auth wording.
+        rev: Commit-ish the worktree starts from, HEAD by default.
     """
 
     root: Path = DEFAULT_ROOT
     timeout_s: int = 1800
     verify_timeout_s: int = 1800
     limits: Limits = field(default_factory=load_limits)
+    rev: str = "HEAD"
 
 
 def execute(backend: Backend, inv: Invocation, timeout_s: int) -> Completed:
@@ -179,7 +181,7 @@ def run_chain(spec: Spec, repo: Path, backends: list[Backend], config: RunConfig
     folder = config.root / spec.task_id
     folder.mkdir(parents=True, exist_ok=False)
     worktree = folder / "worktree"
-    snap = guards.create_worktree(repo, worktree)
+    snap = guards.create_worktree(repo, worktree, config.rev)
     report = RunReport(spec.task_id, worktree)
     report.setup = run_commands(spec.setup, worktree, config.verify_timeout_s, stop_on_failure=True)
     if report.setup:
