@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: 2026-12-02. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the feature packs `audio`, `asr_output` and `asr_model`, and the rung-1 signals are built; slices, experiments, the agent and the CLI are not yet.
+Status: 2026-12-02. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the feature packs `audio`, `asr_output` and `asr_model`, and the rung-1 signals are built; experiments, the agent and the CLI are not yet.
 
 ---
 
@@ -175,6 +175,8 @@ The engine searches for slices; the agent steers the search and interprets it.
 - **Impact per slice**: share of the symptom it explains, audio minutes and money (from the cost model), processing time.
 - **Overlap**: slices are reported with their overlaps, so the report does not double count.
 - A slice is a candidate, not a cause. Only an experiment turns it into a finding about what to change.
+
+Built so far (`engine/slices/`, `engine/impact.py`, `engine/slice_search.py`): a frame row is a record/channel with merged features, a nullable signal flag, a group and optional costs (audio seconds, money and wall time). A slice is a conjunction of numeric comparisons and categorical or boolean equality/inequality; missing values never match, even for inequality. Candidates come from hypotheses, a shallow tree (depth at most 3) and single-feature thresholds; search ranks and selects them, retaining hypotheses, and returns overlaps and impact. Support counts all rows, but rates use answered rows; lift is the inside rate divided by the outside rate, and is undefined if either rate is unavailable or the outside rate is zero. The lift interval bootstraps whole groups; the two-sided pooled z-test p-value is not cluster-adjusted. Benjamini–Hochberg correction counts every distinct candidate tried, including those screened out. Thresholds are chosen on the same data as the statistics, so a held-out experiment must confirm the slice. Impact includes traffic, symptom share and measured resource totals and shares; an unmeasured required value makes the affected impact `None`, not a partial sum. Impact is row-level, not population-weighted or deduplicated across channels. The no-agent baseline is threshold search plus the tree without agent hypotheses; its slice-recovery comparison has not yet been evaluated (section 14).
 
 ---
 
@@ -451,7 +453,7 @@ No fixed timebox: usefulness on real data comes before dates. The task list and 
 - [x] Sampling per stratum and held-out splits.
 - [ ] Feature packs `audio`, `asr_output`, `asr_model`, cached by content hash, running on a laptop.
 - [ ] Signal ladder rungs 1-3, including cross-model disagreement and the labelling CLI.
-- [ ] Slice search with statistics and impact (traffic, symptom share, cost).
+- [x] Slice search with statistics and impact (traffic, symptom share, cost).
 - [ ] Fix experiments: filter, VAD trim, route; paired design; side-effect metrics.
 - [ ] ASR adapter on top of the runtime types: cost model, model-specific signals, the user-pipeline adapter; final model picks from the GPU grid.
 - [ ] LangGraph agent with checkpointed state, budget, claim verifier, loop guard.
