@@ -27,11 +27,13 @@ them. Apply with
 - **Guards.** After every attempt: HEAD must not move, no branch, and every changed file must be in
   the spec's `allowed_paths`. A violation stops the chain and marks the report RED.
 - **Local models.** `local.py` registers `ollama-<m>` (Claude Code via `ollama launch claude`) and
-  `opencode-<m>` (opencode) for `glm`, `qwen3-coder` and `gpt-oss`. Free, so never in the default
-  chain: use `--only opencode-glm`. Ollama needs a 64k context (`OLLAMA_CONTEXT_LENGTH=65536`
-  for the Claude Code harness; opencode gets it from its inline config). `--rev <commit>`
-  starts the worktree from an older commit to replay a finished task. Flags are from the docs
-  and unverified until the first smoke run.
+  `opencode-<m>` (opencode) for `qwen3-coder`, `gpt-oss` and `qwen3`. Free, so never in the
+  default chain: use `--only opencode-qwen3-coder`. The Ollama server needs a 64k context
+  (`OLLAMA_CONTEXT_LENGTH=65536`; `brew services restart` regenerates the plist and drops the
+  setting). opencode finds Ollama itself, runs with `--auto` and has no deny rules: the guards
+  are the safety net. On the Mac, Claude Code + qwen3-coder printed tool calls as text and
+  wrote nothing; opencode + qwen3-coder wrote a file. `--rev <commit>` starts the worktree from
+  an older commit to replay a finished task.
 - **Quota wording** lives in `limits.toml`; the vendors document none, so add the real text there
   after the first failures.
 - **Risk.** Inside one attempt the agent acts without step-by-step confirmation. Safety is the
