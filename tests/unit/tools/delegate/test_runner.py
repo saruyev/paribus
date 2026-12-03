@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from tests.unit.tools.delegate.conftest import scripted
@@ -62,9 +63,58 @@ def test_timeout_and_missing_binary(tmp_path: Path) -> None:
 
 
 def test_prompt_for_adds_note_only_after_failures(spec: Spec, tmp_path: Path) -> None:
-    """The first prompt is the bare spec; later ones name who failed and why."""
-    assert prompt_for(spec, []) == spec.body
+    """The first prompt is the spec; later ones name who failed and why."""
+    assert prompt_for(spec, []).startswith(spec.body)
+    assert "Continuation" not in prompt_for(spec, [])
     failed = Attempt("a", Outcome.QUOTA, 1.0, None, "", tmp_path / "a.log")
     text = prompt_for(spec, [failed])
     assert text.startswith(spec.body)
     assert "a: quota" in text
+
+
+def test_prompt_lists_acceptance_commands_the_body_lacks(spec: Spec) -> None:
+    """The agent never sees the front matter, so missing commands are appended, quoted ones not."""
+    assert "# Acceptance commands" in prompt_for(spec, [])
+    assert "    true" in prompt_for(spec, [])
+    quoted = replace(spec, body=spec.body + "\nRun `true` at the end.\n")
+    assert "# Acceptance commands" not in prompt_for(quoted, [])
+
+
+def test_acceptance_is_run_by_the_runner_after_success(
+    repo: Path, spec: Spec, tmp_path: Path
+) -> None:
+    """A finished backend triggers the real acceptance run; results reach log and report."""
+    ok = scripted("a", f"echo hi > out.txt; {OK_JSON}")
+    spec = replace(spec, acceptance=("true", "false"))
+    report = run_chain(spec, repo, [ok], _config(tmp_path))
+    assert [r.passed for r in report.acceptance] == [True, False]
+    assert report.finished_by == "a"
+    folder = report.worktree.parent
+    assert "$ false\nexit: 1" in (folder / "acceptance.log").read_text()
+    assert "| `false` | exit 1 |" in (folder / "report.md").read_text()
+
+
+def test_acceptance_is_not_run_when_nothing_finished_or_a_rule_broke(
+    repo: Path, spec: Spec, tmp_path: Path
+) -> None:
+    """No finished backend, or a violation, leaves the acceptance list empty (not 'passed')."""
+    failed = run_chain(spec, repo, [scripted("a", "exit 1")], _config(tmp_path / "x"))
+    assert failed.acceptance == []
+    bad = scripted("b", f"echo x > keep.txt; {OK_JSON}")
+    broken = run_chain(spec, repo, [bad], _config(tmp_path / "y"))
+    assert broken.acceptance == []
+
+
+def test_setup_runs_first_and_a_failure_stops_the_run(
+    repo: Path, spec: Spec, tmp_path: Path
+) -> None:
+    """Setup output exists before the backend starts; a failing setup means no attempts."""
+    sees_setup = scripted("a", f"test -f out.txt && echo hi > out.txt; {OK_JSON}")
+    good = replace(spec, setup=("touch out.txt",))
+    report = run_chain(good, repo, [sees_setup], _config(tmp_path / "x"))
+    assert report.finished_by == "a"
+    bad = replace(spec, setup=("false", "touch out.txt"))
+    report = run_chain(bad, repo, [sees_setup], _config(tmp_path / "y"))
+    assert report.attempts == [] and report.setup_failed
+    assert len(report.setup) == 1
+    assert "setup failed" in render(report)

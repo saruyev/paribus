@@ -5,7 +5,16 @@ allowed_paths:                          # the only paths the agent may create or
   - tests/unit/paribus/test_example.py
 acceptance:                             # optional; default is the line below
   - make lint typecheck test
+# setup:                                # optional; run in the worktree before the agent starts,
+#   - uv sync --frozen --all-extras --all-groups   # e.g. the extras acceptance needs; only
+                                        # gitignored files may change (the guards check)
 ---
+
+<!-- Delete this comment. The body below is the prompt: the front matter is NOT shown to the agent. Section titles
+must be exactly Goal, Files, Signatures, Behavior, Tests, Constraints and Acceptance (the loader
+rejects "Behavior of x"). The runner appends the acceptance commands to the prompt, runs them
+itself after the agent stops and reports the real results, so write narrow commands that can pass
+in a worktree without optional extras, or add a `setup` that installs them. -->
 
 # Goal
 
@@ -51,4 +60,5 @@ Which cases the tests cover. Unit tests never touch the network or the Anthropic
 
 # Acceptance
 
-The commands in `acceptance` pass. If they cannot be made to pass, stop and say why.
+The commands listed in the front matter's `acceptance` pass; the runner appends them to this prompt
+and runs them itself. If they cannot be made to pass, stop and say why.

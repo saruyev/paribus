@@ -34,6 +34,16 @@ def test_defaults_and_fields(tmp_path: Path) -> None:
     assert spec.body.startswith("# Goal")
 
 
+def test_setup_is_optional_and_validated(tmp_path: Path) -> None:
+    """`setup` is empty when omitted, a tuple of commands when given, and never an empty list."""
+    base = "task_id: t-1\nallowed_paths: [a.py]"
+    assert load_spec(_write(tmp_path, base)).setup == ()
+    given = load_spec(_write(tmp_path, f"{base}\nsetup: [uv sync, uv run true]"))
+    assert given.setup == ("uv sync", "uv run true")
+    with pytest.raises(SpecError, match="setup"):
+        load_spec(_write(tmp_path, f"{base}\nsetup: []"))
+
+
 @pytest.mark.parametrize(
     "front",
     [
