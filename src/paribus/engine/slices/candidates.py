@@ -70,7 +70,7 @@ def cut_points(values: NDArray[np.float64], quantiles: int) -> list[float]:
     return sorted({float(cut) for cut in cuts if low < cut < high})
 
 
-def _feature_splits(
+def feature_splits(
     frame: Frame, feature: str, rows: NDArray[np.intp], constraints: Constraints
 ) -> list[tuple[Condition, Condition]]:
     """Construct ordered complementary rules for one feature on selected rows.
@@ -110,7 +110,7 @@ def scan_thresholds(frame: Frame, constraints: Constraints) -> list[Slice]:
     rows = np.arange(len(frame), dtype=np.intp)
     result: list[Slice] = []
     for feature, spec in frame.specs.items():
-        for left, right in _feature_splits(frame, feature, rows, constraints):
+        for left, right in feature_splits(frame, feature, rows, constraints):
             result.append(Slice((left,)))
             if spec.kind in ("float", "int"):
                 result.append(Slice((right,)))

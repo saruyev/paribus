@@ -4,7 +4,7 @@ These primitives support discovering, measuring, and comparing slices without
 estimating their impact.
 """
 
-from paribus.engine.slices.candidates import Constraints, scan_thresholds
+from paribus.engine.slices.candidates import Constraints, feature_splits, scan_thresholds
 from paribus.engine.slices.frame import Frame, Observation
 from paribus.engine.slices.rules import Condition, Slice
 from paribus.engine.slices.stats import (
@@ -32,6 +32,7 @@ __all__ = [
     "benjamini_hochberg",
     "check_mask",
     "correct",
+    "feature_splits",
     "fit_tree",
     "overlaps",
     "scan_thresholds",

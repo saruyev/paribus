@@ -6,7 +6,7 @@ from fractions import Fraction
 import numpy as np
 from numpy.typing import NDArray
 
-from paribus.engine.slices.candidates import Constraints, _feature_splits
+from paribus.engine.slices.candidates import Constraints, feature_splits
 from paribus.engine.slices.frame import Frame
 from paribus.engine.slices.rules import Condition, Slice
 
@@ -79,7 +79,7 @@ def _best_split(frame: Frame, constraints: Constraints, rows: NDArray[np.intp]) 
     """
     best: _Split | None = None
     for feature in frame.specs:
-        for left_condition, right_condition in _feature_splits(frame, feature, rows, constraints):
+        for left_condition, right_condition in feature_splits(frame, feature, rows, constraints):
             left = rows[left_condition.mask(frame)[rows]]
             right = rows[right_condition.mask(frame)[rows]]
             if len(left) < constraints.min_rows or len(right) < constraints.min_rows:
