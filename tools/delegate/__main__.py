@@ -1,4 +1,4 @@
-"""Command line: `python -m tools.delegate run <spec.md> [--only junie,codex] [--timeout 1800]`."""
+"""Command line: `python -m tools.delegate run <spec.md> [--only a,b] [--timeout N] [--rev C]`."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.delegate import builtin  # noqa: F401  (registers the built-in backends)
+from tools.delegate import builtin, local  # noqa: F401  (register the backends)
 from tools.delegate.backends import chain
 from tools.delegate.report import render
 from tools.delegate.runner import DEFAULT_ROOT, RunConfig, run_chain
@@ -23,6 +23,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--only", help="comma-separated backends, in order (default: all four)")
     run.add_argument("--timeout", type=int, default=1800, help="seconds per attempt")
     run.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="where runs are stored")
+    run.add_argument("--rev", default="HEAD", help="commit the worktree starts from")
     return parser
 
 
@@ -45,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     top = subprocess.run(
         ("git", "rev-parse", "--show-toplevel"), capture_output=True, text=True, check=True
     )
-    config = RunConfig(root=args.root, timeout_s=args.timeout)
+    config = RunConfig(root=args.root, timeout_s=args.timeout, rev=args.rev)
     report = run_chain(spec, Path(top.stdout.strip()), chain(names), config)
     print(render(report))
     return 0 if report.finished_by else 1
