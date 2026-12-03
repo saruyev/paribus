@@ -44,7 +44,7 @@ def test_claude_parse() -> None:
 
 
 def test_opencode_build(tmp_path: Path) -> None:
-    """opencode gets the model as `ollama/<tag>`, JSON output and the prompt last."""
+    """Opencode gets the model as `ollama/<tag>`, JSON output and the prompt last."""
     inv = BACKENDS["opencode-gpt-oss"].build("do it", tmp_path)
     assert inv.argv[:2] == ("opencode", "run")
     assert "ollama/gpt-oss:20b" in inv.argv
