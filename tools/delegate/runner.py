@@ -15,11 +15,21 @@ from pathlib import Path
 
 from tools.delegate import guards
 from tools.delegate.backends import Backend, Completed, Invocation, Outcome, build_env, classify
+from tools.delegate.guards import Snapshot
 from tools.delegate.limits import Limits, load_limits
 from tools.delegate.report import Attempt, RunReport, render
 from tools.delegate.spec import Spec
+from tools.delegate.verify import render_results, run_commands
 
 DEFAULT_ROOT = Path.home() / ".cache" / "paribus" / "delegate"
+ACCEPTANCE_NOTE = """\
+
+# Acceptance commands (from the spec's front matter)
+
+Run these from the repository root and make them pass before you stop:
+
+{commands}
+"""
 CONTINUE_NOTE = """\
 
 # Continuation
@@ -37,11 +47,13 @@ class RunConfig:
     Attributes:
         root: Folder holding one subfolder per task (worktree, logs, patch, report).
         timeout_s: Wall-clock limit per attempt; most CLIs have no timeout of their own.
+        verify_timeout_s: Limit for each setup and acceptance command.
         limits: Quota and auth wording.
     """
 
     root: Path = DEFAULT_ROOT
     timeout_s: int = 1800
+    verify_timeout_s: int = 1800
     limits: Limits = field(default_factory=load_limits)
 
 
@@ -85,17 +97,25 @@ def _text(value: str | bytes | None) -> str:
 def prompt_for(spec: Spec, earlier: list[Attempt]) -> str:
     """Build the prompt for the next attempt.
 
+    The agent only gets the body, never the front matter, so the acceptance commands that the
+    body does not already quote are appended, as they will be run after the agent stops.
+
     Args:
         spec: The task.
         earlier: Attempts that already failed.
 
     Returns:
-        The spec body, with a continuation note when someone already worked on it.
+        The spec body, the missing acceptance commands, and a continuation note when someone
+        already worked on it.
     """
-    if not earlier:
-        return spec.body
-    reasons = ", ".join(f"{a.backend}: {a.outcome}" for a in earlier)
-    return spec.body + CONTINUE_NOTE.format(reasons=reasons)
+    prompt = spec.body
+    missing = [c for c in spec.acceptance if c not in spec.body]
+    if missing:
+        prompt += ACCEPTANCE_NOTE.format(commands="\n".join(f"    {c}" for c in missing))
+    if earlier:
+        reasons = ", ".join(f"{a.backend}: {a.outcome}" for a in earlier)
+        prompt += CONTINUE_NOTE.format(reasons=reasons)
+    return prompt
 
 
 def _save_log(folder: Path, backend: Backend, prompt: str, done: Completed) -> Path:
@@ -119,8 +139,33 @@ def _attempt(prompt: str, backend: Backend, worktree: Path, ctx: tuple[RunConfig
     return Attempt(backend.name, outcome, seconds, parsed.cost_usd, parsed.answer, log)
 
 
+def _run_backends(
+    spec: Spec, backends: list[Backend], report: RunReport, ctx: tuple[RunConfig, Path, Snapshot]
+) -> None:
+    """Try the backends in order, filling the report, until one finishes or a rule breaks."""
+    config, folder, snap = ctx
+    for backend in backends:
+        prompt = prompt_for(spec, report.attempts)
+        attempt = _attempt(prompt, backend, report.worktree, (config, folder))
+        report.attempts.append(attempt)
+        report.violations = guards.check(report.worktree, snap, spec)
+        if attempt.outcome is Outcome.OK or report.violations:
+            break
+
+
+def _verify(spec: Spec, report: RunReport, config: RunConfig, folder: Path) -> None:
+    """Run the acceptance commands once, after a backend finished without breaking a rule."""
+    if report.finished_by is None:
+        return
+    report.acceptance = run_commands(spec.acceptance, report.worktree, config.verify_timeout_s)
+    (folder / "acceptance.log").write_text(render_results(report.acceptance), encoding="utf-8")
+
+
 def run_chain(spec: Spec, repo: Path, backends: list[Backend], config: RunConfig) -> RunReport:
     """Run the spec until a backend finishes, one is stopped by a rule, or all are exhausted.
+
+    The spec's setup commands run first and stop the run when one fails. After a backend
+    finished, the runner runs the acceptance commands itself and records the real results.
 
     Args:
         spec: The task.
@@ -136,14 +181,13 @@ def run_chain(spec: Spec, repo: Path, backends: list[Backend], config: RunConfig
     worktree = folder / "worktree"
     snap = guards.create_worktree(repo, worktree)
     report = RunReport(spec.task_id, worktree)
-    for backend in backends:
-        prompt = prompt_for(spec, report.attempts)
-        attempt = _attempt(prompt, backend, worktree, (config, folder))
-        report.attempts.append(attempt)
-        report.violations = guards.check(worktree, snap, spec)
-        if attempt.outcome is Outcome.OK or report.violations:
-            break
+    report.setup = run_commands(spec.setup, worktree, config.verify_timeout_s, stop_on_failure=True)
+    if report.setup:
+        (folder / "setup.log").write_text(render_results(report.setup), encoding="utf-8")
+    if not report.setup_failed:
+        _run_backends(spec, backends, report, (config, folder, snap))
     patch = folder / "changes.patch"
     report.patch = patch if guards.write_patch(worktree, patch) else None
+    _verify(spec, report, config, folder)
     (folder / "report.md").write_text(render(report), encoding="utf-8")
     return report

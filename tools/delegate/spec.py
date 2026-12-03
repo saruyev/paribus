@@ -1,7 +1,8 @@
 """Load and validate a delegation spec: a Markdown file with a YAML front matter.
 
-The front matter is the machine-readable part (task id, allowed paths, acceptance commands);
-the body is the prompt handed to the coding CLI as is.
+The front matter is the machine-readable part (task id, allowed paths, setup and acceptance
+commands); the body is the prompt handed to the coding CLI. The runner appends the acceptance
+commands to the prompt itself, because the agent never sees the front matter.
 """
 
 from __future__ import annotations
@@ -37,9 +38,12 @@ class Spec:
     Attributes:
         task_id: Slug naming the task and its log folder.
         allowed_paths: Repository-relative files or directories the agent may change.
-        acceptance: Shell commands that must pass for the work to count as done.
+        acceptance: Commands the runner runs after a backend finished, and the agent is told to
+            make pass.
         body: Markdown prompt given to the coding CLI.
         path: File the spec was loaded from.
+        setup: Commands run in the worktree before the first backend, such as an environment
+            sync; empty by default so a run does not download anything it does not need.
     """
 
     task_id: str
@@ -47,6 +51,7 @@ class Spec:
     acceptance: tuple[str, ...]
     body: str
     path: Path
+    setup: tuple[str, ...] = ()
 
 
 def load_spec(path: Path) -> Spec:
@@ -76,6 +81,7 @@ def load_spec(path: Path) -> Spec:
         acceptance=_string_list(path, "acceptance", meta.get("acceptance", DEFAULT_ACCEPTANCE)),
         body=body,
         path=path,
+        setup=_optional_commands(path, "setup", meta.get("setup")),
     )
 
 
@@ -95,6 +101,11 @@ def _string_list(path: Path, key: str, value: object) -> tuple[str, ...]:
     ):
         raise SpecError(f"{path}: {key} must be a non-empty list of strings")
     return tuple(value)
+
+
+def _optional_commands(path: Path, key: str, value: object) -> tuple[str, ...]:
+    """Return a front-matter command list, empty when the key is absent."""
+    return () if value is None else _string_list(path, key, value)
 
 
 def _allowed_paths(path: Path, value: object) -> tuple[str, ...]:
