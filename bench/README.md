@@ -17,6 +17,7 @@ Benchmarks:
 - **Speech recognition** (models, runtimes and where the language comes from): [asr.md](asr.md).
 - **Feature packs** (what they say per stratum, how fast, cached): [features.md](features.md).
 - **Signals** (rung-1 signals against gold, per stratum): [signals.md](signals.md).
+- **Slice recovery** (which injected slices the search finds, which it invents): [recovery.md](recovery.md).
 
 ## Why
 

@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features signals whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features signals recovery whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -90,6 +90,13 @@ signals:
 	uv run python -m bench.signals --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
 		--features $(FEATURES) --signals $(SIGNALS) --pipeline $(FEATURES_ASR) \
 		--out $(DATA)/bench/signals-$(FEATURES_SET)-$(basename $(notdir $(FEATURES_ASR)))
+
+# No-agent slice search scored against the injected conditions; features and transcripts
+# come from the cache.
+recovery:
+	uv run python -m bench.recovery --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
+		--features $(FEATURES) --signals $(SIGNALS) --pipeline $(FEATURES_ASR) \
+		--out $(DATA)/bench/recovery-$(FEATURES_SET)-$(basename $(notdir $(FEATURES_ASR)))
 
 demo:
 	uv run paribus demo
