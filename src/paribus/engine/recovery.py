@@ -40,20 +40,27 @@ class RecoveryConfig:
         min_jaccard: Smallest Jaccard overlap for a slice to recover a condition.
         min_purity: Smallest share of a slice's rows in corrupted conditions for it to be true.
         clean: Name of the condition that is not a corruption.
+        min_coverage: Smallest share of a condition's rows a true slice must contain for the
+            condition to count as covered.
+        max_size_ratio: Largest slice size over condition size for that to count; without it
+            a slice of every corrupted row would cover every condition.
     """
 
     min_jaccard: float = 0.5
     min_purity: float = 0.8
     clean: str = "clean"
+    min_coverage: float = 0.8
+    max_size_ratio: float = 4.0
 
     def __post_init__(self) -> None:
-        """Reject thresholds outside (0, 1].
+        """Reject thresholds outside (0, 1] and a size ratio below 1.
 
         Raises:
-            ValueError: If either threshold is not in (0, 1].
+            ValueError: If a threshold is not in (0, 1] or the size ratio is below 1.
         """
-        if not (0 < self.min_jaccard <= 1 and 0 < self.min_purity <= 1):
-            raise ValueError("min_jaccard and min_purity must be in (0, 1]")
+        thresholds = (self.min_jaccard, self.min_purity, self.min_coverage)
+        if not all(0 < value <= 1 for value in thresholds) or self.max_size_ratio < 1:
+            raise ValueError("thresholds must be in (0, 1] and max_size_ratio at least 1")
 
 
 @dataclass(frozen=True)
@@ -68,6 +75,9 @@ class ConditionRecovery:
         jaccard: That slice's Jaccard overlap with the condition (0.0 without a slice).
         coverage: Share of the condition's rows inside that slice (0.0 without a slice).
         recovered: Whether `jaccard` reaches the threshold.
+        covered: Whether some true slice, no more than `max_size_ratio` times its size,
+            holds at least `min_coverage` of its rows: a pure slice that merges it with
+            other corruptions finds it without matching it alone.
     """
 
     condition: str
@@ -76,6 +86,7 @@ class ConditionRecovery:
     jaccard: float
     coverage: float
     recovered: bool
+    covered: bool
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,9 @@ class Recovery:
         slices: One verdict per reported slice, in report order.
         targets: The conditions recall is counted over.
         recall: Recovered targets / targets; None without targets.
+        covered_recall: Covered targets / targets; None without targets. Never below `recall`
+            for a recovered condition inside a true slice, and the fairer number where the
+            search merges corruptions (`speech_ratio < 0.4` for padding and silence).
         precision: True slices / reported slices; None without slices.
     """
 
@@ -115,6 +129,7 @@ class Recovery:
     slices: list[SliceVerdict]
     targets: tuple[str, ...]
     recall: float | None
+    covered_recall: float | None
     precision: float | None
 
     @property
@@ -163,13 +178,36 @@ def _best_slice(condition: _Mask, masks: Sequence[_Mask]) -> tuple[int | None, f
     return best
 
 
+def _is_covered(
+    mask: _Mask, masks: Sequence[_Mask], verdicts: Sequence["SliceVerdict"], config: RecoveryConfig
+) -> bool:
+    """Return whether a true slice of reasonable size holds `min_coverage` of `mask`."""
+    size = int(mask.sum())
+    return size > 0 and any(
+        verdict.true
+        and verdict.rows <= config.max_size_ratio * size
+        and int((mask & other).sum()) / size >= config.min_coverage
+        for verdict, other in zip(verdicts, masks, strict=True)
+    )
+
+
 def _condition_recovery(
-    name: str, mask: _Mask, masks: Sequence[_Mask], config: RecoveryConfig
+    name: str,
+    mask: _Mask,
+    masks: Sequence[_Mask],
+    verdicts: Sequence["SliceVerdict"],
+    config: RecoveryConfig,
 ) -> ConditionRecovery:
-    """Score one condition against the reported slices."""
+    """Score one condition against the reported slices and their verdicts."""
     index, jaccard, coverage = _best_slice(mask, masks)
     return ConditionRecovery(
-        name, int(mask.sum()), index, jaccard, coverage, jaccard >= config.min_jaccard
+        name,
+        int(mask.sum()),
+        index,
+        jaccard,
+        coverage,
+        jaccard >= config.min_jaccard,
+        _is_covered(mask, masks, verdicts, config),
     )
 
 
@@ -217,18 +255,20 @@ def recover(
     unknown = [name for name in targets if name not in conditions or name == config.clean]
     if unknown:
         raise ValueError(f"targets that are not corrupted conditions: {unknown}")
+    verdicts = [_verdict(i, mask, conditions, config) for i, mask in enumerate(masks)]
     rows = [
-        _condition_recovery(name, mask, masks, config)
+        _condition_recovery(name, mask, masks, verdicts, config)
         for name, mask in conditions.items()
         if name != config.clean
     ]
-    verdicts = [_verdict(i, mask, conditions, config) for i, mask in enumerate(masks)]
     hit = sum(row.recovered for row in rows if row.condition in targets)
+    covered = sum(row.covered for row in rows if row.condition in targets)
     return Recovery(
         rows,
         verdicts,
         tuple(targets),
         hit / len(targets) if targets else None,
+        covered / len(targets) if targets else None,
         sum(v.true for v in verdicts) / len(verdicts) if verdicts else None,
     )
 

@@ -34,6 +34,7 @@ def test_union_slice_is_true_but_recovers_nothing_alone() -> None:
     assert result.precision == 1.0
     assert result.recall == 0.0
     assert result.conditions[0].coverage == 1.0
+    assert result.covered_recall == 1.0  # the pure union holds every row of both, at 2x size
 
 
 def test_slice_on_clean_rows_is_false() -> None:
@@ -71,3 +72,12 @@ def test_relevant_conditions_need_enrichment() -> None:
     ]
     frame = Frame(rows, [])
     assert relevant_conditions(frame, _TRUTH) == ["a"]
+
+
+def test_covering_slice_must_be_true_and_not_huge() -> None:
+    """A slice of everything is impure here; a pure slice 5x the condition does not cover it."""
+    everything = _mask(range(20))
+    assert recover(_KEYS, _TRUTH, [everything], ["a"]).covered_recall == 0.0
+    tight = RecoveryConfig(max_size_ratio=1.5)
+    both = _mask(range(10, 20))
+    assert recover(_KEYS, _TRUTH, [both], ["a"], tight).covered_recall == 0.0

@@ -185,6 +185,7 @@ def summary_rows(searches: Sequence[Search]) -> list[dict[str, Any]]:
             "targets": " ".join(s.recovery.targets),
             "slices": len(s.result.slices),
             "recall": _round(s.recovery.recall),
+            "covered_recall": _round(s.recovery.covered_recall),
             "precision": _round(s.recovery.precision),
             "false_slices": len(s.recovery.false_slices),
         }
@@ -206,6 +207,7 @@ def condition_rows(searches: Sequence[Search]) -> list[dict[str, Any]]:
                     "rows": c.rows,
                     "target": c.condition in s.recovery.targets,
                     "recovered": c.recovered,
+                    "covered": c.covered,
                     "jaccard": _round(c.jaccard),
                     "coverage": _round(c.coverage),
                     "best_slice": best,

@@ -22,6 +22,8 @@ it against those conditions. Features and transcripts come from the cache, so ru
 - Not scored: `switch_en` (no gold, a mid-clip insert leaves the reference unknown) and the
   duplicates (no feature detects them yet).
 
+- **Covered recall** (second, looser): a target is covered when a true slice no larger than 4x it holds at least 80% of its rows. It credits a pure slice that merges several corruptions (`speech_ratio < 0.4` for padding and silence). It sits beside recall, never replaces it.
+
 ## Output
 
 `summary.csv` (one line per search), `recovery.csv` (per search and condition: rows, target,
