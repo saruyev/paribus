@@ -1,7 +1,9 @@
 # CLAUDE.md
 
-paribus is an agent that takes an ASR pipeline's symptom (hallucinations, cost, slow slices),
-finds the input slices behind it and proves each fix with a controlled experiment.
+paribus is an agent that helps pick a budget-fitting combination of models, runtimes and
+parameters for an ASR pipeline (accuracy against latency and cost), and finds the faulty part
+when a symptom (hallucinations, cost, slow slices) shows up, proving each change with a
+controlled experiment.
 The design and its decisions live in [docs/architecture.md](docs/architecture.md): read the
 section you touch before changing code. Rules below either point there or are not in it.
 
@@ -32,8 +34,9 @@ section you touch before changing code. Rules below either point there or are no
 
 ## Domain rules (details in architecture.md)
 
-- **Audio contract** (§5.1): every component gets the audio as is, native rate and all
-  channels; never downmix, resample only a private copy, answer per channel.
+- **Audio contract** (§5.1): nobody changes audio silently; only a pre-processing module the
+  user switched on does. A module resamples the copy it got to its own rate, never downmixes,
+  answers per channel; analysis modules beside the chain read the original.
 - **Runtime is a dimension** (§10.1): grid = model × runtime × settings, every knob a typed
   field plus `options` passthrough. No Mac-only runtimes, no wrapper that adds latency or
   changes a runtime's build or defaults.
