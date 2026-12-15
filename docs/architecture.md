@@ -4,7 +4,7 @@
 
 Stage 1 covers speech-to-text (ASR) pipelines.
 
-Status: 2026-12-02. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Data loading, sampling, the ASR pipeline and the feature packs `audio`, `asr_output` and `asr_model`, and the rung-1 signals are built; experiments, the agent and the CLI are not yet.
+Status: 2026-12-15. The components are chosen (T0): VAD, audio tagger, language ID and the ASR models and runtimes to compare, each picked on its own benchmark ([bench](../bench/README.md)). Built: data loading, sampling, test sets, the ASR pipeline (ASR, signals, cost), the feature packs `audio`, `asr_output` and `asr_model`, rung-1 signals with gold reliability, and a first slice search with impact. A measurement of that search found it too noisy (section 14), so it is being reworked. Not built yet: the experiment engine, the results store, load and GPU measurement, the judge, the agent and the CLI. The work is ordered in levels, each depending only on the ones before it (section 18).
 
 ---
 
@@ -20,6 +20,26 @@ paribus does that loop:
 4. **Slices**: it finds slices of the input where the symptom concentrates, and prices them: share of traffic, share of the symptom, money, latency.
 5. **Fixes**: it proposes interventions (drop, trim, preprocess, reroute, change model or parameters) and verifies each with a controlled experiment, including the damage the fix causes.
 6. **Report**: every claim cites slices and experiments, and every number is computed by deterministic code.
+
+### Two ways to use it
+
+- **Fit to constraints.** A team hands over a working pipeline (say transformers, Whisper large-v2, a custom VAD, the model's own language detection) and a test set, and states limits: at most 70 GPUs at peak, WER at most 8%. paribus first runs the pipeline as it is and reports where it misses the limits. It then proposes experiments with other models, runtimes, parameters and approaches, one change at a time, until a combination fits the budget with a balanced accuracy/latency trade-off, or says that none does.
+- **Find the faulty part.** On real data a symptom shows up that the test set never had (hallucinations). paribus finds the node responsible by slicing the inputs and by swapping one module at a time on the same records, and proposes experiments with alternatives, up to replacing every component.
+
+A third case is a **provider comparison**: the same audio goes through several ASR providers and a judge compares the transcripts, with no ground truth. Which provider is "ours" is not special: the variant under test is whatever the experiment changed (a parameter, a model, a framework), and the others are fixed stored outputs.
+
+### The experiment flow
+
+Every experiment follows the same flow, and every component belongs to one step of it:
+
+1. **Input data**: records with or without outputs, flags and gold; several named outputs per record; the load shape.
+2. **Pre-processing**: everything done to the audio before ASR (resampling, chunking, VAD trim, denoise).
+3. **Transcription**: the ASR model and runtime.
+4. **Post-processing**: timestamps, merging chunks back, formatting and inverse text normalisation.
+5. **Metrics**: WER and its error kinds, latency, throughput, cost.
+6. **Evaluation**: signals without a reference, disagreement between models, a judge, labels on demand.
+
+A module is an independent unit of one step that can be switched on or off by the user. The agent changes modules, not code.
 
 ### Why this does not exist yet
 - ASR vendors give per-request signals (event tags, word confidence, empty output on silence), not population-level analysis of the customer's input. They bill silence like speech, so they have no reason to tell you half your traffic is garbage.
@@ -130,8 +150,8 @@ Rules that hold the design together:
 
 ### 5.1 Audio contract
 
-- **Audio passes through untouched.** Every component (VAD, tagger, LID, ASR, a fix) gets the audio as the pipeline has it: its own sample rate, all its channels. Nothing upstream resamples it or mixes it to mono, and a component hands the audio on as it got it.
-- **A component resamples its own copy.** A model that needs 16 kHz (Silero, ECAPA) or 32 kHz (EfficientAT) resamples a private copy. Resampling the same audio twice is an accepted cost; changing what the next component sees is not.
+- **Nobody changes the audio silently.** What a module receives is what the step before handed on. Only a pre-processing module the user switched on changes it: chunking, trim, denoise, or a resample to the working rate (for example 16 kHz, once, at the start). A module whose model needs another rate resamples the copy it got, and hands the original on.
+- **The rate is a setting of the module, not a constant.** Silero VAD, ECAPA language ID and faster-whisper work at 16 kHz, the EfficientAT tagger at 32 kHz. Analysis modules that sit beside the chain (tagger, VAD, LID for features) read the original record, so they never depend on what pre-processing did.
 - **Channels are never mixed.** Averaging the two sides of a call mixes two speakers. Every component answers per channel (VAD spans, tag scores, language scores, transcripts), and features keep the channel.
 - **No track is dropped.** A webm, mkv or mp4 from a meeting, streaming or browser recorder carries one audio track per participant. A record reads one track (`track`); a file with several tracks becomes one record per track in one group (`engine/tracks.py`), and reading it without naming a track is an error. The track is part of the record's identity, so of the feature cache key.
 - **Time stays the file's time.** A track can have holes (a muted participant, lost packets). The samples are the frames back to back, as any decoder gives them, so no silence is invented for a model to hallucinate on; the decoded audio's `timeline` says where each continuous piece sits in the file, from the frames' timestamps. Time in the group = `offset` + the timeline's file time for a local time.
@@ -176,7 +196,16 @@ The engine searches for slices; the agent steers the search and interprets it.
 - **Overlap**: slices are reported with their overlaps, so the report does not double count.
 - A slice is a candidate, not a cause. Only an experiment turns it into a finding about what to change.
 
-Built so far (`engine/slices/`, `engine/impact.py`, `engine/slice_search.py`): a frame row is a record/channel with merged features, a nullable signal flag, a group and optional costs (audio seconds, money and wall time). A slice is a conjunction of numeric comparisons and categorical or boolean equality/inequality; missing values never match, even for inequality. Candidates come from hypotheses, a shallow tree (depth at most 3) and single-feature thresholds; search ranks and selects them, retaining hypotheses, and returns overlaps and impact. Support counts all rows, but rates use answered rows; lift is the inside rate divided by the outside rate, and is undefined if either rate is unavailable or the outside rate is zero. The lift interval bootstraps whole groups; the two-sided pooled z-test p-value is not cluster-adjusted. Benjamini–Hochberg correction counts every distinct candidate tried, including those screened out. Thresholds are chosen on the same data as the statistics, so a held-out experiment must confirm the slice. Impact includes traffic, symptom share and measured resource totals and shares; an unmeasured required value makes the affected impact `None`, not a partial sum. Impact is row-level, not population-weighted or deduplicated across channels. The no-agent baseline is threshold search plus the tree without agent hypotheses; its recovery on the corrupted set is measured in section 14.
+Built so far (`engine/slices/`, `engine/impact.py`, `engine/slice_search.py`): a frame row is a record/channel with merged features, a nullable signal flag, a group and optional costs (audio seconds, money and wall time). A slice is a conjunction of numeric comparisons and categorical or boolean equality/inequality; missing values never match, even for inequality. Candidates come from hypotheses, a shallow tree (depth at most 3) and single-feature thresholds; search ranks and selects them, retaining hypotheses, and returns overlaps and impact. Support counts all rows, but rates use answered rows; lift is the inside rate divided by the outside rate, and is undefined if either rate is unavailable or the outside rate is zero. The lift interval bootstraps whole groups; the two-sided pooled z-test p-value is not cluster-adjusted. Benjamini–Hochberg correction counts every distinct candidate tried, including those screened out. Thresholds are chosen on the same data as the statistics, so a held-out experiment must confirm the slice. Impact includes traffic, symptom share and measured resource totals and shares; an unmeasured required value makes the affected impact `None`, not a partial sum. Impact is row-level, not population-weighted or deduplicated across channels. The no-agent baseline is threshold search plus the tree without agent hypotheses.
+
+Known problems, found by running it on a built population (section 14), and the rework they call for:
+- Slices over features that come from the model's own output (`no_speech_prob` and the like) are tautologies: they describe the symptom, not the input. The search takes only input features, from an explicit list.
+- Many near-identical thresholds on correlated features fill the report. Correlated features are clustered and one slice per cluster is reported.
+- A slice is confirmed on held-out records and needs a minimum effect size, not only a small p-value.
+- No search runs on a signal with fewer than 5 positives.
+- Constants (maximum overlap, depth, minimum support) live in config, not in code.
+
+If the reworked search still reports mostly false slices, the approach is revisited, not tuned further.
 
 ---
 
@@ -197,6 +226,8 @@ Candidates the T0 benchmarks already point at:
 - **Split by language**: find a switch with 3 s LID windows, transcribe each part with its language forced, instead of letting the model translate or garble the insert.
 - **VAD trim** at a stricter threshold before ASR, against hallucinations on music, noise and silence.
 - **Runtime defaults**: the same Whisper weights loop on a long clip under music with faster-whisper's defaults (beam 5, temperature fallback, previous text as context) and do not with greedy decoding in transformers.
+
+**Chunking is an experiment, not a default.** Cutting audio into pieces for ASR (by VAD, fixed windows, with overlap) and its parameters belong to the experiment. The questions are whether to cut at all and, if so, how, judged by a latency/accuracy trade-off (for example 2% worse accuracy for 20% lower latency may be worth it), including reassembly, and compared as uncut, cut and ground truth where there is one. Reassembly needs word timestamps (to remove words duplicated at an overlap and to measure what a seam loses), so they are a requirement, not an extra (section 10.4).
 
 **Fixes that change the record set** (chunking, merging, packing) carry an offset map: `(out_start, out_end, source_record, source_start)` for every output span, covering cuts, merges and overlaps. Results are mapped back and compared per group (`group_id` + `offset`), words duplicated at an overlapping seam are removed, and the side effects are measured: words lost or misattributed at a seam, context from one record bleeding into another. Packing records of different groups is allowed only where the user's privacy or tenant rules allow it; that is a precondition of the fix, not a side effect.
 
@@ -333,8 +364,8 @@ Candidates for the default and the disagreement reference, from a smoke on the M
 ### 10.4 After ASR (planned)
 
 Three components the pipeline often runs after the model, each needing its own benchmark and component type:
-- **Timestamps**: not every model gives them and the ones given are often imprecise; the question per setup is whether a forced aligner is needed (truth: LibriSpeech word alignments).
-- **Diarization**: who spoke when, for mono recordings of several speakers.
+- **Timestamps**: not every model gives them and the ones given are often imprecise; the question per setup is whether a forced aligner is needed (truth: LibriSpeech word alignments). Chunking with overlap depends on them (section 8).
+- **Diarization**: who spoke when, for mono recordings of several speakers. Low priority; one speaker per channel or track is a different case (section 5.1).
 - **Formatting / ITN**: the model's own punctuation and number formatting (Whisper has invented whole segments doing it) versus a separate text-normalization step, and currency, date and number formats.
 
 ---
@@ -387,7 +418,7 @@ paribus must prove it finds real causes and does not invent them. Two tools besi
 Per the evidence rules (section 1), these sets measure sensitivity to known corruption; whether a feature or a fix matters is decided on real data.
 
 Measured:
-- **Slice recovery** (`bench.recovery`, [bench/recovery.md](../bench/recovery.md)): precision and recall of the true corrupted slices; false slices reported. First measurement, no-agent baseline on t3-population: with gold as the signal it finds the padding and silence slices (`speech_ratio` below 0.39, covering 98% of `pad_zero` and 85% of `only_music`) but as one merged slice, so Jaccard recall against a single condition is 0 while covered recall is 1.0; 35% (hallucination) and 50% (high_error) of its 20 reported slices are false, mostly near-duplicate thresholds on correlated features. Among rung-1 signals only `no_speech` and `text_without_speech` yield usable slices; seven others flag too few rows to search. By the rule fixed before the run (ceiling recall below 0.5 or over 30% false slices) the baseline is weak: routing (T33) is cut, profiling, slices and filter/trim stay.
+- **Slice recovery** (`bench.recovery`, [bench/recovery.md](../bench/recovery.md)), a failed measurement, kept as a lesson. On the t3 population the no-agent baseline found the padding and silence slices only as one merged `speech_ratio` slice, and 35% (hallucination) to 50% (high_error) of its reported slices were false, mostly near-duplicate thresholds on correlated features. By the rule fixed before the run the baseline was weak. The evaluation itself is being removed; the search is reworked (section 7), and the corrupted population stays as a test of sensitivity only.
 - **Fix verification**: does an experiment accept the fixes that truly help and reject the ones that do not? Is side-effect damage (speech removed) detected?
 - **Signal reliability**: how well rungs 1-2 track gold (`bench.signals` for rung 1).
 - **Baseline without agent**: compute all features, fit a decision tree, report its rules. paribus has to beat it, or match it with fewer false findings and a better explanation; if it does not, the report says so.
@@ -419,7 +450,8 @@ paribus/
     engine/       audio.py  data.py  hf.py  registry.py  types.py  strata.py  sampling.py
                   features/  (feature packs: audio, asr_output, asr_model; context.py, runner.py)
                   signals/  (rung-1 signals: registry, built-ins)  gold.py  reliability.py
-                  slices.py  impact.py  experiments.py  verifier.py
+                  slices/  (frame, rules, stats, candidates, tree)  slice_search.py  impact.py
+                  tracks.py  plugins.py  experiments.py  verifier.py
     components/   vad/  tagger/  lid/  asr/  (each: protocol and registry in __init__.py,
                   the built-in runtimes, scoring.py for its benchmark)
     fixes/        filters.py  preprocess.py  routing.py
@@ -446,28 +478,32 @@ paribus/
 
 ## 18. Stage 1 scope - definition of done
 
-No fixed timebox: usefulness on real data comes before dates. The task list and its order live in the project's task board.
+No fixed timebox: usefulness on real data comes before dates. Work is ordered in **levels**; a level depends only on the ones before it, and inside a level the groups (sub-stages) are independent. The task board holds the cards under the same names.
 
-- [x] Data loading from a folder, a manifest or a Hugging Face dataset.
-- [x] Components chosen on benchmarks: VAD, audio tagger, LID, ASR candidates (T0).
-- [x] Sampling per stratum and held-out splits.
-- [ ] Feature packs `audio`, `asr_output`, `asr_model`, cached by content hash, running on a laptop.
-- [ ] Signal ladder rungs 1-3, including cross-model disagreement and the labelling CLI.
-- [x] Slice search with statistics and impact (traffic, symptom share, cost).
-- [ ] Fix experiments: filter, VAD trim, route; paired design; side-effect metrics.
-- [ ] ASR adapter on top of the runtime types: cost model, model-specific signals, the user-pipeline adapter; final model picks from the GPU grid.
-- [ ] LangGraph agent with checkpointed state, budget, claim verifier, loop guard.
-- [ ] LLM layer: protocol, profiles, strategies; `anthropic`, `openai_compat`, `replay`, `fake`.
-- [ ] CLI: `demo`, `init`, `profile`, `investigate`, `label`, `report`, `resume`.
-- [ ] Test suite on corrupted public speech, including the no-agent baseline.
-- [ ] `demo` and CI in replay mode.
-- [ ] README: the problem, the demo, one annotated investigation.
+**Level 0, run and measure.** Nothing later works without it.
+- [ ] A. Run the user's pipeline as modules, as it is, and measure it with trustworthy metrics (normalisation, ITN, error kinds, per stratum).
+- [ ] B. Real records enter test sets as they are: with outputs, a symptom flag, partial gold, several named outputs (including other providers').
+- [ ] C. A short, interpretable portrait of each input.
+- [ ] D. A load profile (arrival shape, concurrency, peak).
+- [ ] E. Word-timestamp accuracy.
+- [ ] F. Cleanup of what the levels above made redundant.
 
-**Priority if something has to give**: profiling, slices and filter/trim experiments solid first; routing fixes after.
+**Level 1, resources and symptoms.** Latency and throughput under load, cost and GPUs at peak; symptom signals without gold with their reliability; contrast sampling; the results store.
+
+**Level 2, experiments and diagnosis.** The as-is report; the experiment engine (paired, held-out, side effects first-class); flagged-versus-healthy contrast; evaluation without a reference (cross-model disagreement, a judge, labelling by selection).
+
+**Level 3, answers.** Fit to constraints; chunking as an experiment; the fix library; cause of a symptom by module swap; provider comparison; regression cases and calibrated synthetic sets.
+
+**Level 4, the agent.** The LangGraph agent with checkpointed state, budget, claim verifier and loop guard; the LLM layer; the CLI and MCP tools; `demo` and CI in replay mode; the README with one annotated investigation.
+
+Done so far: data loading from a folder, a manifest or a Hugging Face dataset; the components chosen on benchmarks (T0); sampling per stratum and held-out splits; test sets with corruption recipes and populations; multi-track input; the feature packs; rung-1 signals with gold reliability; the first slice search and impact.
+
+**Priority if something has to give**: Level 0 and the experiment engine first; routing fixes last.
 
 ## 19. Stage 2
 - More fixes (denoise, loudness, chunking strategies via public components) and parameter search for fixes.
 - Streaming and segment-level inputs, not only whole files.
+- Diarization for mono recordings (section 10.4).
 - `paribus mcp` for interactive use from Claude Code and similar clients.
 - Feature packs for other modalities (text pipelines, vision) through the same engine.
 - Agent model comparison across profiles.
@@ -487,7 +523,7 @@ No fixed timebox: usefulness on real data comes before dates. The task list and 
 | Fix components | public libraries/models or user-provided only |
 | Data | the user's own data for investigations; public datasets and synthetic corruption only for paribus's own tests and examples |
 | Evidence | real data decides; synthetic sets measure sensitivity to known corruption; sampling and reporting per stratum |
-| Audio | passed untouched (native rate, all channels); each component resamples its own copy; per-channel answers, never a downmix; every track read, one record per track, file time kept through a timeline instead of invented silence |
+| Audio | nobody changes it silently: only a switched-on pre-processing module does, and a module resamples to its own rate from what it got; analysis modules beside the chain read the original; per-channel answers, never a downmix; every track read, one record per track, file time kept through a timeline instead of invented silence |
 | Extension | registries and plugins for every component kind; no user edits a paribus module |
 | ASR runtime | a grid dimension (model × runtime × settings), every setting reachable (typed fields + `options`); measured as deployed, GPU in production, no Mac-only runtimes, no wrappers that change the runtime |
 | Engines outside our environment | sidecar protocol v1 (whisper.cpp shim, NeMo, the user's own engine) |
@@ -497,6 +533,10 @@ No fixed timebox: usefulness on real data comes before dates. The task list and 
 | Audio tagger | EfficientAT mn10, music only; AST fallback |
 | Language ID | ECAPA VoxLingua107, 5 s windows, `log_mean`, closed language list; 3 s windows for switches; under 3 s of speech not trusted |
 | Torch | build per environment through mutually exclusive extras |
+| Goal | pick a budget-fitting combination of models, runtimes, parameters and approaches for a balanced accuracy/latency trade-off, and find and change the faulty part of an existing pipeline |
+| Experiment flow | input data, pre-processing, transcription, post-processing, metrics, evaluation; modules are units that can be switched on and off |
+| Chunking | an experiment (cut or not, and how), judged on latency against accuracy, not a default |
+| Pipeline outputs | never taken as the reference; judged by signals, disagreement or a judge |
 | Reproducibility | analysis recomputable from stored data; agent decisions via record/replay |
 | Agent tracing | Arize Phoenix |
 | Packaging | uv, src layout, Python ≥ 3.13 (dev on 3.14) |
@@ -508,8 +548,8 @@ Open:
 4. A noise signal: the taggers are weak on noise. T8 looked per class (`bench.tagger_classes`):
    on missed noise the models mostly hear the right classes at low confidence, so the
    groups were fixed only where they had a gap (non-voice body sounds joined `noise`,
-   +1 point found overall). The noise signal is to come from an SNR estimate (T14);
-   musical files in the MUSAN noise pool distort the truth (T49).
+   +1 point found overall). The noise signal is to come from an SNR estimate;
+   musical files in the MUSAN noise pool distort the truth.
 5. Words lost at a chunk seam: WER does not show them; the benchmark needs its own check.
 6. A stereo file as one record with per-channel truth, for pipelines that send stereo whole.
 7. Canary on long audio in the NeMo sidecar.
