@@ -17,9 +17,9 @@ The models packs use live in `paribus.components`.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from paribus.engine.features.context import Component, Components, RecordContext
 from paribus.engine.registry import Registry
@@ -52,6 +52,10 @@ class FeatureSpec(BaseModel):
         kind: Its type: `float`, `int`, `bool`, or `str` for a category.
         unit: Its unit (`s`, `dBFS`, `LUFS`); empty for a ratio or a count.
         means: One line on what it measures and its known limits.
+        across_channels: How the channels' values become one value for the record (strata,
+            sampling): `min`, `max`, `mean`, or `same` (the value if every channel has it,
+            else none). Unset means `mean` for numbers and `same` for `str` and `bool`.
+            Audio is never mixed for this; only the numbers are combined.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -60,6 +64,23 @@ class FeatureSpec(BaseModel):
     kind: Literal["float", "int", "bool", "str"]
     unit: str = ""
     means: str = Field(min_length=1)
+    across_channels: Literal["min", "max", "mean", "same"] | None = None
+
+    @model_validator(mode="after")
+    def _rule_fits_kind(self) -> Self:
+        """Refuse `min`, `max` and `mean` on a feature that is not a number."""
+        if self.across_channels in ("min", "max", "mean") and self.kind not in ("float", "int"):
+            raise ValueError(
+                f"feature {self.name!r}: {self.across_channels} needs a number, not {self.kind}"
+            )
+        return self
+
+    @property
+    def channel_rule(self) -> Literal["min", "max", "mean", "same"]:
+        """Return the rule that combines channels, the default for the kind if unset."""
+        if self.across_channels is not None:
+            return self.across_channels
+        return "mean" if self.kind in ("float", "int") else "same"
 
 
 @dataclass(frozen=True)

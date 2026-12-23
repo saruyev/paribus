@@ -32,25 +32,47 @@ from paribus.engine.features import (
 from paribus.engine.features.signal import ChannelLevels
 
 SPECS = (
-    FeatureSpec(name="duration_s", kind="float", unit="s", means="Length of the audio."),
-    FeatureSpec(name="sample_rate", kind="int", unit="Hz", means="The audio's own sample rate."),
-    FeatureSpec(name="channels", kind="int", means="Channels in the record's audio."),
-    FeatureSpec(name="codec", kind="str", means="The track's codec, from the file header."),
+    FeatureSpec(
+        name="duration_s",
+        across_channels="same",
+        kind="float",
+        unit="s",
+        means="Length of the audio.",
+    ),
+    FeatureSpec(
+        name="sample_rate",
+        across_channels="same",
+        kind="int",
+        unit="Hz",
+        means="The audio's own sample rate.",
+    ),
+    FeatureSpec(
+        name="channels", across_channels="same", kind="int", means="Channels in the record's audio."
+    ),
+    FeatureSpec(
+        name="codec",
+        across_channels="same",
+        kind="str",
+        means="The track's codec, from the file header.",
+    ),
     FeatureSpec(
         name="loudness_lufs",
         kind="float",
+        across_channels="min",
         unit="LUFS",
         means="Integrated loudness (ITU-R BS.1770-4, gated); empty under 0.4 s or for silence.",
     ),
     FeatureSpec(
         name="peak_dbfs",
         kind="float",
+        across_channels="max",
         unit="dBFS",
         means="Largest absolute sample; 0 is full scale, empty for digital silence.",
     ),
     FeatureSpec(
         name="clipping_ratio",
         kind="float",
+        across_channels="max",
         means="Share of samples at full scale (magnitude >= 0.999): clipped audio.",
     ),
     FeatureSpec(
