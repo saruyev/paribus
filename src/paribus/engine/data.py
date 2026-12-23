@@ -41,6 +41,7 @@ MAX_ISSUES = 20
 _TIME_FACTORS: dict[TimeUnit, float] = {"s": 1.0, "ms": 0.001}
 _CSV_META_PREFIX = "meta."
 _CSV_OUTPUT_TEXT = "output_text"
+_CSV_OUTPUTS_PREFIX = "outputs."
 
 # Audio formats picked up by a folder source unless its config says otherwise; matched
 # case-insensitively, so `.WAV` counts.
@@ -134,8 +135,9 @@ class ManifestSource:
 
     JSONL holds one record per line in the full `SampleRecord` shape, including a nested
     `output` transcript. CSV is flat: the record's scalar fields as columns, metadata as
-    `meta.<key>` columns, and the pipeline's output text as `output_text`; an empty cell
-    means "not set". Relative audio paths are resolved against the manifest's folder.
+    `meta.<key>` columns, the pipeline's output text as `output_text` and further named
+    outputs' text as `outputs.<name>` columns; an empty cell means "not set". Relative
+    audio paths are resolved against the manifest's folder.
     The source is named after the file (without suffix) unless the config names it.
     """
 
@@ -211,6 +213,9 @@ class FolderConfig(SourceConfig):
             pipeline's `output`, or `none` (ignored). There is no guessing, because
             mistaking pipeline output for gold would compare the pipeline with itself.
         transcript_suffix: Suffix of those text files: `a/001.wav` pairs with `a/001.txt`.
+        output_suffixes: Further pipeline outputs by name, each a suffix of a text file
+            beside the audio: `{google: .google.txt}` reads `a/001.google.txt` into
+            `outputs["google"]`. A missing file means no such output for that record.
         language: Expected language of every record in the folder, if known.
     """
 
@@ -219,6 +224,7 @@ class FolderConfig(SourceConfig):
     patterns: tuple[str, ...] = AUDIO_PATTERNS
     transcripts: Literal["none", "reference", "output"] = "none"
     transcript_suffix: str = ".txt"
+    output_suffixes: dict[str, str] = Field(default_factory=dict)
     language: str | None = None
 
     @field_validator("language")
@@ -299,6 +305,9 @@ class FolderSource:
                 row["reference"] = text
             elif text is not None:
                 row["output"] = {"text": text}
+        named = _read_named_outputs(path, self.config.output_suffixes)
+        if named:
+            row["outputs"] = named
         return SampleRecord.model_validate(row)
 
 
@@ -455,6 +464,12 @@ def _read_transcript(path: Path) -> str | None:
         raise ValueError(f"transcript {path.name} is not UTF-8 text") from None
 
 
+def _read_named_outputs(audio: Path, suffixes: Mapping[str, str]) -> dict[str, RawRow]:
+    """Read the named transcripts that exist beside an audio file, as transcript dicts."""
+    found = {name: _read_transcript(audio.with_suffix(suffix)) for name, suffix in suffixes.items()}
+    return {name: {"text": text} for name, text in found.items() if text is not None}
+
+
 def _cross_record_problem(
     record: SampleRecord, line: int, first_line_of: dict[str, int]
 ) -> str | None:
@@ -530,9 +545,9 @@ def _csv_row_to_record_shape(cells: Mapping[str | None, str | list[str] | None])
     """Map one CSV row to the nested shape `SampleRecord` expects.
 
     Empty cells are dropped, `meta.<key>` columns are gathered into `meta`, and
-    `output_text` becomes a transcript with text only. Extra cells beyond the header
-    (DictReader puts them under the key None) are kept under an invalid key, so that
-    validation reports them instead of silently dropping them.
+    `output_text` and each `outputs.<name>` become a transcript with text only. Extra cells
+    beyond the header (DictReader puts them under the key None) are kept under an invalid
+    key, so that validation reports them instead of silently dropping them.
     """
     row: RawRow = {}
     meta: dict[str, str] = {}
@@ -545,6 +560,9 @@ def _csv_row_to_record_shape(cells: Mapping[str | None, str | list[str] | None])
             meta[column.removeprefix(_CSV_META_PREFIX)] = str(value)
         elif column == _CSV_OUTPUT_TEXT:
             row["output"] = {"text": value}
+        elif column.startswith(_CSV_OUTPUTS_PREFIX):
+            named = row.setdefault("outputs", {})
+            named[column.removeprefix(_CSV_OUTPUTS_PREFIX)] = {"text": value}
         else:
             row[column] = value
     if meta:
@@ -583,12 +601,21 @@ def _scale_times(row: RawRow, factor: float) -> RawRow:
             _scale_span(s, factor) for s in scaled["reference_segments"]
         ]
     output = scaled.get("output")
-    if isinstance(output, dict) and isinstance(output.get("segments"), list):
-        scaled["output"] = {
-            **output,
-            "segments": [_scale_span(s, factor) for s in output["segments"]],
+    if output is not None:
+        scaled["output"] = _scale_transcript(output, factor)
+    if isinstance(scaled.get("outputs"), dict):
+        scaled["outputs"] = {
+            name: _scale_transcript(transcript, factor)
+            for name, transcript in scaled["outputs"].items()
         }
     return scaled
+
+
+def _scale_transcript(transcript: Any, factor: float) -> Any:
+    """Scale the times of a transcript dict's segments; anything else is left for validation."""
+    if isinstance(transcript, dict) and isinstance(transcript.get("segments"), list):
+        return {**transcript, "segments": [_scale_span(s, factor) for s in transcript["segments"]]}
+    return transcript
 
 
 def _scale_span(item: Any, factor: float) -> Any:

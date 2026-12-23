@@ -59,6 +59,7 @@ def test_an_existing_group_and_offset_are_kept(tmp_path: Path, write_tracks: Tra
     [
         ("reference", "hello there"),
         ("output", Transcript(text="hello there")),
+        ("outputs", {"google": Transcript(text="hello there")}),
         ("speech_segments", [(0.0, 0.05)]),
         ("reference_segments", [TextSegment(start=0.0, end=0.05, text="hi")]),
     ],

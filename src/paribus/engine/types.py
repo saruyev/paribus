@@ -141,7 +141,9 @@ class SampleRecord(_Frozen):
     transcript, `reference_segments` the same gold transcript with times and, for a
     record of several channels, the channel of each segment (it is what lets a
     recording be scored per speaker; `reference` is then its text, filled in when not
-    given), `output` the pipeline's existing transcript (offline mode),
+    given), `output` the pipeline's existing transcript (offline mode), `outputs` further
+    transcripts of the same record by name (competitors, variants; `output` stays the
+    default one and is not repeated in `outputs`),
     `speech_segments` ground-truth speech spans and `language_spans` the language of each
     of them, when a clip switches language (synthetic test sets only), and `meta`
     flat user metadata that slice search can use as features. Duration, sample rate and
@@ -158,6 +160,7 @@ class SampleRecord(_Frozen):
     reference: str | None = None
     reference_segments: list[TextSegment] | None = None
     output: Transcript | None = None
+    outputs: dict[str, Transcript] = Field(default_factory=dict)
     speech_segments: list[tuple[float, float]] | None = None
     language_spans: list[tuple[float, float, str]] | None = None
     meta: dict[str, MetaValue] = Field(default_factory=dict)
@@ -167,6 +170,23 @@ class SampleRecord(_Frozen):
     def _language(cls, value: str | None) -> str | None:
         """Normalize the expected language with `normalize_language`."""
         return None if value is None else normalize_language(value)
+
+    @field_validator("outputs")
+    @classmethod
+    def _output_names(cls, value: dict[str, Transcript]) -> dict[str, Transcript]:
+        """Check that every output has a usable name, so reports can tell them apart."""
+        for name in value:
+            if not name.strip() or name != name.strip():
+                raise ValueError(f"output name {name!r} is empty or has spaces around it")
+        return value
+
+    def output_named(self, name: str | None) -> Transcript | None:
+        """Return the transcript called `name`; None asks for the default `output`.
+
+        Returns None when the record has no such transcript, which is a gap in the data
+        (a provider that was not run on this record), not an empty transcript.
+        """
+        return self.output if name is None else self.outputs.get(name)
 
     @model_validator(mode="after")
     def _reference_from_segments(self) -> Self:
