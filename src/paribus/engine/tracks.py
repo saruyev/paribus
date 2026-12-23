@@ -45,6 +45,8 @@ def split_tracks(record: SampleRecord) -> list[SampleRecord]:
     if len(tracks) <= 1:
         return [record]
     held = [name for name in _WHOLE_FILE_FIELDS if getattr(record, name) is not None]
+    if record.outputs:
+        held.append("outputs")
     if held:
         raise ValueError(
             f"{record.audio} has {len(tracks)} audio tracks and the record sets "

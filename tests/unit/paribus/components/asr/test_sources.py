@@ -78,3 +78,25 @@ def test_record_without_output_has_none(tmp_path: Path) -> None:
     record = SampleRecord(id="r", audio=tmp_path / "a.wav")
     assert ExistingOutputs().transcription(record) is None
     assert ExistingOutputs().name == "existing"
+
+
+def test_a_named_output_is_read_by_its_name(tmp_path: Path) -> None:
+    """`ExistingOutputs("google")` reads that competitor's transcript, not the default."""
+    record = SampleRecord(
+        id="r",
+        audio=tmp_path / "a.wav",
+        output=_output(_segment("ours", 0)),
+        outputs={"google": _output(_segment("theirs", 0))},
+    )
+    source = ExistingOutputs("google")
+
+    result = source.transcription(record)
+
+    assert source.name == "existing:google"
+    assert result is not None and [t.text for t in result.transcripts] == ["theirs"]
+
+
+def test_a_record_without_the_named_output_has_none(tmp_path: Path) -> None:
+    """A provider that was not run on a record gives no transcription, never an empty one."""
+    record = SampleRecord(id="r", audio=tmp_path / "a.wav", output=_output(_segment("a", 0)))
+    assert ExistingOutputs("google").transcription(record) is None

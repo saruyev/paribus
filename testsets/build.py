@@ -26,11 +26,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
 
 from paribus.engine.audio import load_audio
 from paribus.engine.data import build_source
 from paribus.engine.types import MetaValue, SampleRecord
 from testsets import ops
+from testsets.observed import write_observed
 from testsets.ops import Clip, Samples, Span
 from testsets.population import allocate, rank
 from testsets.recipe import (
@@ -43,6 +45,7 @@ from testsets.recipe import (
     Range,
     Recipe,
     SpeechInput,
+    load_observed,
     load_recipe,
 )
 
@@ -963,6 +966,13 @@ def _write_sources(path: Path, run: _Build, records: list[SampleRecord]) -> None
     path.write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")
 
 
+def _is_observed(path: Path) -> bool:
+    """Whether the recipe file says `design: observed`, which has its own model."""
+    with path.open(encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    return isinstance(raw, dict) and raw.get("design") == "observed"
+
+
 def main() -> None:
     """Command line: build one recipe."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0] if __doc__ else None)
@@ -970,7 +980,10 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True, help="folder to build the set in")
     parser.add_argument("--force", action="store_true", help="rebuild an existing set")
     args = parser.parse_args()
-    manifest = build(load_recipe(args.recipe), args.out, force=args.force)
+    if _is_observed(args.recipe):
+        manifest = write_observed(load_observed(args.recipe), args.out, force=args.force)
+    else:
+        manifest = build(load_recipe(args.recipe), args.out, force=args.force)
     print(f"wrote {manifest}")
 
 
