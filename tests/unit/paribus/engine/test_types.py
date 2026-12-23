@@ -172,3 +172,25 @@ def test_reference_that_disagrees_with_its_segments_is_rejected() -> None:
             reference="good evening",
             reference_segments=[TextSegment(start=0.0, end=1.0, text="good morning")],
         )
+
+
+def test_a_record_has_no_named_outputs_by_default() -> None:
+    """`outputs` is empty, and asking for a name that is not there gives None."""
+    record = SampleRecord(id="r", audio=Path("a.wav"))
+    assert record.outputs == {}
+    assert record.output_named("google") is None
+
+
+def test_output_named_reads_the_default_or_a_name() -> None:
+    """No name means the default `output`; a name means that entry of `outputs`."""
+    ours, theirs = Transcript(text="ours"), Transcript(text="theirs")
+    record = SampleRecord(id="r", audio=Path("a.wav"), output=ours, outputs={"google": theirs})
+    assert record.output_named(None) == ours
+    assert record.output_named("google") == theirs
+
+
+@pytest.mark.parametrize("name", ["", " ", " google"])
+def test_an_output_name_must_be_usable(name: str) -> None:
+    """An empty name, or one with spaces around it, cannot tell outputs apart in a report."""
+    with pytest.raises(ValidationError, match="output name"):
+        SampleRecord(id="r", audio=Path("a.wav"), outputs={name: Transcript(text="x")})

@@ -32,22 +32,34 @@ class TranscriptSource(Protocol):
 
 
 class ExistingOutputs:
-    """The pipeline's own outputs, as the records carry them; nothing is run."""
+    """The pipeline's own outputs, as the records carry them; nothing is run.
+
+    Attributes:
+        output: The name of the transcript to read from `SampleRecord.outputs` (a
+            competitor, a variant); None reads the record's default `output`.
+    """
+
+    def __init__(self, output: str | None = None) -> None:
+        """Choose which of the records' transcripts this source reads."""
+        self.output = output
 
     @property
     def name(self) -> str:
-        """Return `existing`."""
-        return "existing"
+        """Return `existing`, or `existing:<output>` for a named transcript."""
+        return "existing" if self.output is None else f"existing:{self.output}"
 
     def transcription(self, record: SampleRecord) -> Transcription | None:
-        """Return `record.output` split by channel, unmeasured and unpriced; None without one.
+        """Return the record's chosen output split by channel, unmeasured and unpriced.
+
+        None when the record has no such output (not a provider that ran and said nothing).
 
         Time, usage and cost are None: paribus did not run the request, and a time
         nobody measured is not reported as zero.
         """
-        if record.output is None:
+        output = record.output_named(self.output)
+        if output is None:
             return None
-        transcripts, per_channel = split_channels(record.output, record.channel)
+        transcripts, per_channel = split_channels(output, record.channel)
         return Transcription(
             transcripts=transcripts,
             wall_ms=None,

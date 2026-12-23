@@ -84,7 +84,7 @@ Example finding:
 
 | Concept | Meaning |
 |---|---|
-| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, track, channel, metadata, the reference (plain or timed, `reference_segments`) and the pipeline's output if known |
+| **Record** | one unit the pipeline sends to its ASR, after the pipeline's own chunking (paribus never re-chunks the input it is given): audio, track, channel, metadata, the reference (plain or timed, `reference_segments`) and the pipeline's output if known (`output`), plus further named outputs of the same record (`outputs`: other providers, variants) |
 | **Group** | the records of one recording (`group_id`, each with its `offset`): the pieces a pipeline sends it in, and the tracks of a multi-track file; a recording is scored and compared as a whole. Splits and samples draw groups whole; a plan's `keep_together` (meta keys) also joins groups of different recordings that would leak across a split (one customer, one speaker, duplicates), without making them one recording |
 | **Transcript** | text, timed segments and words, and the raw signals the model gave (no normalised confidence: the adapter declares each signal's scale); in a recording's merged transcript each segment names its speaker, `(track, channel)` |
 | **Symptom** | the problem in the user's words, mapped to one or more signals |
@@ -330,7 +330,7 @@ The system under test is a **pipeline** (`components/asr/pipeline.py`): a model,
 - **Cost** (`cost.py`): `per-audio` bills the audio as hosted APIs do (unit, rounding increment, minimum and fee per request, optionally per channel); `compute` bills wall time at an hourly price. Other bills are added with `register_cost`. A failed request is priced too.
 
 - **User pipeline**: the user's own pipeline, with its own preprocessing, registered as an ASR type from a plugin, so it can be the system under test; [examples/user_pipeline](../examples/user_pipeline/README.md) puts per-channel peak normalization in front of any registered model. A service is reached with `openai-http` or a sidecar instead.
-- **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter. Both are a `TranscriptSource` (`sources.py`): `ExistingOutputs` reads `record.output`, split by the channel its segments name, or kept as one transcript for all channels marked `per_channel=False` when they name none; such outputs carry no time and no price, since paribus did not measure them.
+- **Offline mode**: if the user already has outputs (production transcripts), profiling, signals and slices work without re-running anything. Only experiments need an adapter. Both are a `TranscriptSource` (`sources.py`): `ExistingOutputs` reads `record.output`, or the named `record.outputs[name]` when it is given a name (`existing:<name>` in reports), split by the channel its segments name, or kept as one transcript for all channels marked `per_channel=False` when they name none; such outputs carry no time and no price, since paribus did not measure them.
 - **Stored runs** (`stored.py`): `StoredPipeline` keeps each successful run in the feature cache, keyed by the audio, the ASR settings, the language the model was told and `runtime()` (unstable entries such as a log path left out). The price is not stored but computed on read, so a new tariff needs no new transcription; a failed run is not stored.
 
 ### 10.1 The runtime is a dimension

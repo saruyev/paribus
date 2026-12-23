@@ -337,6 +337,57 @@ def test_folder_transcripts_take_the_declared_role(tmp_path: Path, role: str, fi
     assert second.reference is None and second.output is None
 
 
+def test_folder_reads_named_outputs_by_suffix(tmp_path: Path) -> None:
+    """`output_suffixes` reads `1.google.txt` into `outputs["google"]`; a gap is no output."""
+    _audio(tmp_path, "1.wav", "2.wav")
+    (tmp_path / "1.google.txt").write_text("from google\n", encoding="utf-8")
+    (tmp_path / "1.amazon.txt").write_text("from amazon", encoding="utf-8")
+    (tmp_path / "2.amazon.txt").write_text("again amazon", encoding="utf-8")
+    suffixes = {"google": ".google.txt", "amazon": ".amazon.txt"}
+
+    first, second = _folder(tmp_path, output_suffixes=suffixes).records()
+
+    assert {n: t.text for n, t in first.outputs.items()} == {
+        "google": "from google",
+        "amazon": "from amazon",
+    }
+    assert list(second.outputs) == ["amazon"]
+    assert first.output is None and first.reference is None
+
+
+def test_csv_named_outputs_are_columns(tmp_path: Path) -> None:
+    """A CSV `outputs.<name>` column is that name's transcript text; empty means none."""
+    _audio(tmp_path, "1.wav", "2.wav")
+    manifest = tmp_path / "m.csv"
+    manifest.write_text(
+        "id,audio,output_text,outputs.google\n1,1.wav,ours,theirs\n2,2.wav,ours,\n",
+        encoding="utf-8",
+    )
+
+    first, second = _source(manifest).records()
+
+    assert first.output is not None and first.output.text == "ours"
+    assert {n: t.text for n, t in first.outputs.items()} == {"google": "theirs"}
+    assert second.outputs == {}
+
+
+def test_milliseconds_reach_named_outputs(tmp_path: Path) -> None:
+    """With time_unit=ms the segment times of every named output come out in seconds."""
+    _audio(tmp_path, "1.wav")
+    segment = {"start": 250, "end": 750, "text": "hi"}
+    row: dict[str, object] = {
+        "id": "1",
+        "audio": "1.wav",
+        "outputs": {"google": {"text": "hi", "segments": [segment]}},
+    }
+    manifest = _jsonl(tmp_path / "m.jsonl", row)
+
+    (record,) = _source(manifest, time_unit="ms").records()
+
+    segments = record.outputs["google"].segments
+    assert segments is not None and (segments[0].start, segments[0].end) == (0.25, 0.75)
+
+
 def test_folder_ignores_transcripts_by_default(tmp_path: Path) -> None:
     """Without a declared role, text files next to audio are not read."""
     _audio(tmp_path, "1.wav")
