@@ -7,7 +7,8 @@ label per `Stratifier`: `("customer-a", "[0.1, 0.5)")` for customer x speech-rat
 
 Axes come from YAML through a registry, like every other component: `meta` takes a
 category from `record.meta`, `bins` cuts a number (from `meta` or from computed
-features) at fixed edges. Your own axis types are registered with `register_stratifier`.
+features) at fixed edges or at quantiles of the data. Your own axis types are registered with
+`register_stratifier`.
 
 Sampling and splits work on groups, not records: all records cut from one recording
 share a `group_id`, and putting them on both sides of a split would leak. Records of
@@ -18,12 +19,13 @@ one most of its records have; `group_strata` says when they disagree.
 """
 
 import math
+import statistics
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Any, Literal, Protocol, Self
+from typing import Any, Literal, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -53,6 +55,15 @@ class Stratifier(Protocol):
         ...
 
 
+@runtime_checkable
+class Fitted(Protocol):
+    """An axis whose labels depend on the data (e.g. quantile bins), so it is fitted first."""
+
+    def fit(self, records: Sequence[SampleRecord], features: FeatureValues) -> None:
+        """Learn the axis from all records before any of them is labelled."""
+        ...
+
+
 class StratifierConfig(BaseModel):
     """Settings every axis has: its type. Unknown keys are an error, as everywhere."""
 
@@ -73,23 +84,31 @@ class MetaConfig(StratifierConfig):
 
 
 class BinsConfig(StratifierConfig):
-    """A number cut into bins at fixed edges.
+    """A number cut into bins at fixed edges or at quantiles of the data.
 
     Attributes:
         key: The name of the value, e.g. `speech_ratio` or `duration`.
         source: Where the value is: in computed features or in the record's `meta`.
         edges: Strictly increasing bin edges; `[0.1, 0.5]` gives the bins `< 0.1`,
-            `[0.1, 0.5)` and `>= 0.5`.
+            `[0.1, 0.5)` and `>= 0.5`. Exactly one of `edges` and `quantiles` is set.
+        quantiles: Cut into this many bins of about equal size; the edges are computed
+            from the groups' values when the axis is fitted (see `Fitted`), and the bin
+            labels show them.
     """
 
     type: Literal["bins"] = "bins"
     key: str = Field(min_length=1)
     source: Literal["feature", "meta"] = "feature"
-    edges: list[float] = Field(min_length=1)
+    edges: list[float] | None = Field(default=None, min_length=1)
+    quantiles: int | None = Field(default=None, ge=2)
 
     @model_validator(mode="after")
     def _increasing(self) -> Self:
-        """Reject edges that are not finite and strictly increasing."""
+        """Require exactly one of `edges` and `quantiles`; edges finite and increasing."""
+        if (self.edges is None) == (self.quantiles is None):
+            raise ValueError("bins takes exactly one of `edges` and `quantiles`")
+        if self.edges is None:
+            return self
         if not all(math.isfinite(edge) for edge in self.edges):
             raise ValueError(f"edges must be finite numbers, got {self.edges}")
         if any(low >= high for low, high in pairwise(self.edges)):
@@ -116,17 +135,50 @@ class MetaStratifier:
 
 
 class BinsStratifier:
-    """Labels a record with the bin its value falls in, `(missing)` if it has none."""
+    """Labels a record with the bin its value falls in, `(missing)` if it has none.
+
+    With fixed `edges` the bins are known at once. With `quantiles` they are known after
+    `fit`, which `group_strata` calls; labelling before that is an error.
+    """
 
     def __init__(self, config: BinsConfig) -> None:
-        """Keep the config and precompute the label of every bin."""
+        """Keep the config; fixed edges give their labels now, quantiles wait for `fit`."""
         self.config = config
-        self._labels = _bin_labels(config.edges)
+        self._edges: list[float] | None = None
+        self._labels: list[str] = []
+        if config.edges is not None:
+            self._set_edges(config.edges)
 
     @property
     def name(self) -> str:
         """Return the value's name."""
         return self.config.key
+
+    def fit(self, records: Sequence[SampleRecord], features: FeatureValues) -> None:
+        """Compute the quantile edges from one value per group; fixed edges stay as they are.
+
+        A group's value is the mean of its records' values, so a recording cut into many
+        chunks counts once, like it does in sampling. Equal quantiles (many zeros) are
+        merged, so there can be fewer bins than asked. The result is deterministic.
+
+        Raises:
+            ValueError: If fewer than two groups have a value, or a value is not a number.
+        """
+        if self.config.quantiles is None:
+            return
+        by_group: dict[str, list[float]] = defaultdict(list)
+        for record in records:
+            value = self._value(record, features.get(record.id, {}))
+            if value is not None:
+                by_group[group_key(record)].append(value)
+        values = [statistics.fmean(group) for group in by_group.values()]
+        if len(values) < 2:
+            raise ValueError(
+                f"{self.config.key!r}: quantiles need values in at least 2 groups, "
+                f"got {len(values)}"
+            )
+        cuts = statistics.quantiles(values, n=self.config.quantiles, method="inclusive")
+        self._set_edges(sorted(set(cuts)))
 
     def label(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> str:
         """Return the label of the value's bin; NaN counts as missing.
@@ -134,19 +186,36 @@ class BinsStratifier:
         Raises:
             ValueError: If the value is not a number (text, or a bool), which means the
                 key points at the wrong column.
+            RuntimeError: If the axis uses quantiles and has not been fitted.
+        """
+        if self._edges is None:
+            raise RuntimeError(f"{self.config.key!r}: quantile bins are not fitted yet")
+        value = self._value(record, features)
+        if value is None:
+            return MISSING
+        return self._labels[bisect_right(self._edges, value)]
+
+    def _set_edges(self, edges: list[float]) -> None:
+        """Store the edges and the label of every bin."""
+        self._edges = edges
+        self._labels = _bin_labels(edges)
+
+    def _value(self, record: SampleRecord, features: Mapping[str, MetaValue]) -> float | None:
+        """Return the record's number, or None if it has none or it is NaN.
+
+        Raises:
+            ValueError: If the value is not a number.
         """
         source = features if self.config.source == "feature" else record.meta
         value = source.get(self.config.key)
         if value is None:
-            return MISSING
+            return None
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ValueError(
                 f"record {record.id!r}: {self.config.source} {self.config.key!r} "
                 f"must be a number to be binned, got {value!r}"
             )
-        if math.isnan(value):
-            return MISSING
-        return self._labels[bisect_right(self.config.edges, value)]
+        return None if math.isnan(value) else float(value)
 
 
 def _bin_labels(edges: Sequence[float]) -> list[str]:
@@ -239,6 +308,9 @@ def group_strata(
     """
     records = list(records)
     features = features or {}
+    for axis in stratifiers:
+        if isinstance(axis, Fitted):
+            axis.fit(records, features)
     units = unit_keys(records, keep_together)
     members: dict[str, list[tuple[str, Stratum]]] = {}
     seen: set[str] = set()
