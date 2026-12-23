@@ -210,6 +210,7 @@ Every source has these settings:
 | `type` | `hf`, `folder` or `manifest`, or a type a plugin adds (see below). |
 | `license` | Required: the terms of the data, or `private` for your own. It goes into `sources.json`. |
 | `name` | Optional. It becomes the middle part of clip ids and must differ between inputs. It defaults to the dataset, the folder, or the manifest file name. |
+| `labels` | Optional. A JSONL file of gold transcripts merged into the records as they are read: one line `{"id": ..., "reference": "text"}` (or `reference_segments`) per labelled record. Records without a line stay without gold, a line for an unknown id or for a record that already has a reference is an error, and a pipeline `output` is never taken as gold. Append lines when a new batch is labelled; nothing is rebuilt. |
 
 **`hf`**: a Hugging Face Hub dataset, streamed. It needs the `hf` extra.
 

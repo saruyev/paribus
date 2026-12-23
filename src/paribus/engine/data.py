@@ -100,6 +100,9 @@ class SourceConfig(BaseModel):
 
     `license` is required on purpose: every dataset paribus touches says under which terms,
     and `private` marks the user's own data, which never leaves their machine.
+
+    `labels` is a JSONL file of gold transcripts merged into the records as they are read
+    (`paribus.engine.reference_labels`), for data that is labelled after it was imported.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -107,6 +110,7 @@ class SourceConfig(BaseModel):
     type: str
     license: str = Field(min_length=1)
     name: str | None = None
+    labels: Path | None = None
 
 
 class ManifestConfig(SourceConfig):
@@ -424,7 +428,14 @@ def build_source(raw: Mapping[str, Any]) -> Source:
     if source_type not in _SOURCE_TYPES:
         raise ValueError(f"unknown source type {source_type!r}, known: {known}")
     config_cls, factory = _SOURCE_TYPES[source_type]
-    return factory(config_cls.model_validate(raw))
+    config = config_cls.model_validate(raw)
+    source = factory(config)
+    if config.labels is None:
+        return source
+    # Imported here because reference_labels imports this module.
+    from paribus.engine.reference_labels import LabeledSource
+
+    return LabeledSource(source, config.labels)
 
 
 register_source("manifest", ManifestConfig, ManifestSource)
