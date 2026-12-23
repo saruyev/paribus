@@ -757,6 +757,53 @@ class Recipe(_Model):
         return self
 
 
+class ObservedInput(_Model):
+    """One source of real records, taken as they are.
+
+    Attributes:
+        source: A source config, exactly as `paribus.engine.data.build_source` takes it.
+            Its `output`, `reference` and `meta` reach the set unchanged.
+        limit: Keep only the first `limit` records in the source's own order; None keeps
+            all. The order is the source's, so the same limit always gives the same
+            records. Sampling by stratum is a separate step, not done here.
+    """
+
+    source: SourceSettings
+    limit: int | None = Field(default=None, ge=1)
+
+
+class ObservedRecipe(_Model):
+    """A set of real records taken as they are: no corruption, no new audio.
+
+    This is the way a user's own pipeline data (recordings with the transcripts the
+    pipeline wrote, flags and metadata) enters paribus. Nothing is made up and nothing
+    is changed: a pipeline output stays an `output` and is never turned into gold.
+
+    Attributes:
+        name: Name of the set; becomes the output folder.
+        design: Always `observed`; it is what tells this recipe from a `Recipe`.
+        audio: `link` keeps the recordings where they are and writes their absolute
+            paths to the manifest (real recordings are large and often private);
+            `copy` puts byte-identical copies in the set.
+        records: The sources to read, in order; record ids must be unique across them.
+    """
+
+    name: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
+    design: Literal["observed"]
+    audio: Literal["link", "copy"] = "link"
+    records: list[ObservedInput] = Field(min_length=1)
+
+
+def load_observed(path: Path) -> ObservedRecipe:
+    """Read a recipe file with `design: observed` and validate it.
+
+    Raises:
+        ValidationError: If the recipe does not match `ObservedRecipe`.
+    """
+    with path.open(encoding="utf-8") as handle:
+        return ObservedRecipe.model_validate(yaml.safe_load(handle))
+
+
 def load_recipe(path: Path) -> Recipe:
     """Read a recipe file, import its `plugins`, and validate it.
 
