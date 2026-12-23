@@ -16,6 +16,7 @@ from testsets.recipe import (
     Operation,
     Pad,
     Resample,
+    load_observed,
     load_recipe,
     register_op,
 )
@@ -322,3 +323,40 @@ def test_duplicates_backgrounds_must_exist(tmp_path: Path) -> None:
 
     with pytest.raises(ValidationError, match="duplicates uses unknown background 'babble'"):
         load_recipe(_recipe(tmp_path, duplicates=duplicates))
+
+
+def _observed(tmp_path: Path, **overrides: Any) -> Path:
+    """Write a small valid observed recipe, with top-level keys replaced by `overrides`."""
+    recipe: dict[str, Any] = {
+        "name": "prod",
+        "design": "observed",
+        "records": [{"source": {"type": "folder", "root": "prod", "license": "private"}}],
+    }
+    recipe.update(overrides)
+    path = tmp_path / "observed.yaml"
+    path.write_text(yaml.safe_dump(recipe), encoding="utf-8")
+    return path
+
+
+def test_an_observed_recipe_parses_with_link_as_the_default(tmp_path: Path) -> None:
+    """Real recordings are large and private, so they stay where they are unless asked."""
+    recipe = load_observed(_observed(tmp_path))
+    assert recipe.audio == "link"
+    assert recipe.records[0].limit is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"design": "paired"},
+        {"records": []},
+        {"audio": "move"},
+        {"conditions": []},
+        {"records": [{"source": {"type": "folder", "root": "x", "license": "p"}, "limit": 0}]},
+    ],
+    ids=["wrong-design", "no-records", "bad-audio", "unknown-key", "zero-limit"],
+)
+def test_observed_recipe_mistakes_fail(tmp_path: Path, overrides: dict[str, Any]) -> None:
+    """A typo or a nonsense value fails instead of building a different set."""
+    with pytest.raises(ValidationError):
+        load_observed(_observed(tmp_path, **overrides))

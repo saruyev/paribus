@@ -741,6 +741,29 @@ What to do with it:
   `sources.json`. Check them before you publish a built set. Only recipes go into git,
   never audio.
 
+## Your own pipeline's records, as they are (`design: observed`)
+
+Real data does not need corrupting, it needs importing. An observed recipe has no
+conditions and no operations; it reads records from sources and writes them to a set
+unchanged:
+
+```yaml
+name: prod-2026-12
+design: observed
+audio: link                 # link (default): audio stays where it is; copy: byte-identical copies
+records:
+  - source: {type: manifest, path: /data/prod/manifest.jsonl, license: private}
+    limit: 5000             # optional: the first N records in the source's order
+```
+
+What the manifest holds per record is the `SampleRecord` shape: `output` is the transcript
+your pipeline wrote (text, segments with times and channel, words, signals), `meta` is
+your own columns, and a symptom flag is a boolean `meta` key such as
+`meta.flag.hallucination`. Nothing in `output` is ever copied to `reference`: gold is
+a person's transcript or none. A folder source reads the pipeline's text from `xyz.txt`
+beside `xyz.wav` only when it says `transcripts: output`. Record ids must be unique across
+all sources. Build it with `python -m testsets.build recipe.yaml --out DIR`.
+
 ## Shipped recipes
 
 - `recipes/t0-components.yaml`: the set used to choose the VAD, tagger, LID and local ASR.
