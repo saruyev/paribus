@@ -223,3 +223,68 @@ def test_group_strata_rejects_duplicate_ids() -> None:
     """Two records with one id would be counted twice; that fails."""
     with pytest.raises(ValueError, match="record id 'a' appears twice"):
         group_strata([_record("a"), _record("a")], [])
+
+
+def test_bins_take_exactly_one_of_edges_and_quantiles() -> None:
+    """Neither, or both, is a config error."""
+    with pytest.raises(ValidationError, match="exactly one"):
+        BinsConfig(key="x")
+    with pytest.raises(ValidationError, match="exactly one"):
+        BinsConfig(key="x", edges=[1.0], quantiles=4)
+
+
+def test_quantile_bins_are_computed_from_the_groups_values() -> None:
+    """Edges are the data's quartiles and the labels show them."""
+    records = [_record(f"r{i}") for i in range(1, 9)]
+    features = {f"r{i}": {"v": float(i)} for i in range(1, 9)}
+    axis = BinsStratifier(BinsConfig(key="v", quantiles=4))
+
+    groups = group_strata(records, [axis], features)
+
+    labels = {group.records[0]: group.stratum[0] for group in groups}
+    assert labels["r1"] == "< 2.75"
+    assert labels["r4"] == "[2.75, 4.5)"
+    assert labels["r8"] == ">= 6.25"
+    assert len(set(labels.values())) == 4
+
+
+def test_quantile_bins_count_a_group_once_by_its_mean() -> None:
+    """A recording cut into many chunks does not outweigh the others."""
+    records = [_record("a1", "a"), _record("a2", "a"), _record("b", "b"), _record("c", "c")]
+    features = {"a1": {"v": 0.0}, "a2": {"v": 0.0}, "b": {"v": 5.0}, "c": {"v": 10.0}}
+    axis = BinsStratifier(BinsConfig(key="v", quantiles=2))
+
+    axis.fit(records, features)
+
+    assert axis.label(_record("x"), {"v": 4.9}) == "< 5"
+    assert axis.label(_record("x"), {"v": 5.0}) == ">= 5"
+
+
+def test_quantile_bins_merge_equal_edges() -> None:
+    """Many equal values give fewer bins than asked, not an error."""
+    records = [_record(f"r{i}") for i in range(6)]
+    features = {f"r{i}": {"v": 0.0} for i in range(5)} | {"r5": {"v": 1.0}}
+    axis = BinsStratifier(BinsConfig(key="v", quantiles=4))
+
+    axis.fit(records, features)
+
+    # Five of six values are 0, so every quartile is 0: one edge, and 0 cannot be split off.
+    assert axis.label(_record("x"), {"v": -1.0}) == "< 0"
+    assert axis.label(_record("x"), {"v": 0.0}) == ">= 0"
+
+
+def test_quantile_bins_need_fit_and_data() -> None:
+    """Labelling before fitting, or fitting on one group, is a clear error."""
+    axis = BinsStratifier(BinsConfig(key="v", quantiles=4))
+
+    with pytest.raises(RuntimeError, match="not fitted"):
+        axis.label(_record("a"), {"v": 1.0})
+    with pytest.raises(ValueError, match="at least 2 groups"):
+        axis.fit([_record("a")], {"a": {"v": 1.0}})
+
+
+def test_quantile_bins_build_from_yaml_settings() -> None:
+    """`quantiles` works through the registry like `edges`."""
+    axis = build_stratifier({"type": "bins", "key": "duration", "quantiles": 3})
+
+    assert isinstance(axis, BinsStratifier)
