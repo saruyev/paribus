@@ -100,6 +100,17 @@ SPECS = (
             "confidence and miss about half of it (bench/tagger.md); prefer SNR."
         ),
     ),
+    FeatureSpec(
+        name="snr_db",
+        kind="float",
+        unit="dB",
+        across_channels="min",
+        means=(
+            "Estimated SNR: power inside the VAD's speech over power outside it. Rough: "
+            "speech power includes the noise under it, music in the pauses counts as noise; "
+            "empty without speech or under 0.5 s of pause, 60 for digitally silent pauses."
+        ),
+    ),
 )
 
 
@@ -131,6 +142,7 @@ class AudioPack:
         levels = context.levels()
         speech = context.speech()
         tags = context.tags()
+        snr = context.snr()
         common: dict[str, FeatureValue] = {
             "duration_s": levels.duration_s,
             "sample_rate": levels.sample_rate,
@@ -145,6 +157,7 @@ class AudioPack:
                 **speech_values(speech[channel], levels.duration_s),
                 "music_prob": tags[channel].get("music"),
                 "noise_prob": tags[channel].get("noise"),
+                "snr_db": snr[channel],
             }
             rows.append(FeatureRow(context.record.id, channel, values))
         return rows

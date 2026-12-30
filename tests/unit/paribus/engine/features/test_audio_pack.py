@@ -103,6 +103,8 @@ def test_every_channel_gets_its_own_row(tmp_path: Path) -> None:
         assert row.values["codec"] == "pcm_s16le"
     assert left.values["peak_dbfs"] == pytest.approx(-20.0, abs=0.01)
     assert left.values["speech_ratio"] == pytest.approx(0.6)
+    # Only 0.4 s of pause on the left (under the 0.5 s the estimate needs), no speech on the right.
+    assert (left.values["snr_db"], right.values["snr_db"]) == (None, None)
     assert (left.values["music_prob"], left.values["noise_prob"]) == (0.9, 0.1)
     assert (right.values["peak_dbfs"], right.values["loudness_lufs"]) == (None, None)
     assert (right.values["speech_ratio"], right.values["speech_segments"]) == (0.0, 0)
