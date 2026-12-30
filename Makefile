@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features signals recovery whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features portrait signals recovery whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
@@ -84,6 +84,15 @@ bench-asr:
 features:
 	uv run python -m bench.features --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
 		--features $(FEATURES) --pipeline $(FEATURES_ASR) --out $(DATA)/bench/features-$(FEATURES_SET)
+
+# Which input features say something and which repeat each other, from a features run.
+PORTRAIT_LABEL ?=
+PORTRAIT_STRATUM ?= condition
+portrait:
+	uv run python -m bench.portrait --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
+		--features $(FEATURES) --features-jsonl $(DATA)/bench/features-$(FEATURES_SET)/features.jsonl \
+		--stratum $(PORTRAIT_STRATUM) $(if $(PORTRAIT_LABEL),--label $(PORTRAIT_LABEL)) \
+		--out $(DATA)/bench/portrait-$(FEATURES_SET)
 
 # Rung-1 signals against gold on the same set and pipeline; features come from the cache.
 signals:

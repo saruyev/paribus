@@ -110,12 +110,12 @@ def auroc(scored: Sequence[tuple[float, bool]]) -> float | None:
     negatives = len(scored) - positives
     if positives == 0 or negatives == 0:
         return None
-    ranks = _average_ranks([score for score, _ in scored])
+    ranks = average_ranks([score for score, _ in scored])
     positive_ranks = sum(rank for rank, (_, label) in zip(ranks, scored, strict=True) if label)
     return (positive_ranks - positives * (positives + 1) / 2) / (positives * negatives)
 
 
-def _average_ranks(values: Sequence[float]) -> list[float]:
+def average_ranks(values: Sequence[float]) -> list[float]:
     """Return the 1-based rank of each value, tied values sharing their mean rank."""
     order = sorted(range(len(values)), key=lambda i: values[i])
     ranks = [0.0] * len(values)
