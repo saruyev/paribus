@@ -98,6 +98,40 @@ class _SpeechCountPack:
         ]
 
 
+class _PairConfig(PackConfig):
+    """Settings of a fake pack with two features."""
+
+    type: Literal["pair"] = "pair"
+
+
+class _PairPack:
+    """A fake pack of two features, `low` and `high`, on every channel."""
+
+    def __init__(self, config: _PairConfig) -> None:
+        """Keep the config."""
+        self.config = config
+
+    @property
+    def name(self) -> str:
+        """Return the pack's label."""
+        return self.config.label
+
+    @property
+    def specs(self) -> Sequence[FeatureSpec]:
+        """Declare the two features."""
+        return [
+            FeatureSpec(name="low", kind="int", means="Always 1."),
+            FeatureSpec(name="high", kind="int", means="Always 2."),
+        ]
+
+    def compute(self, context: RecordContext) -> list[FeatureRow]:
+        """Return both values for every channel."""
+        return [
+            FeatureRow(context.record.id, channel, {"low": 1, "high": 2})
+            for channel, _ in enumerate(context.speech())
+        ]
+
+
 @pytest.fixture(autouse=True)
 def _fakes() -> Iterator[None]:
     """Register the fake VAD, tagger and pack for one test."""
@@ -110,6 +144,7 @@ def _fakes() -> Iterator[None]:
         register_vad("counting", _CountingVadConfig, _CountingVad)
         register_tagger("none", _NoTaggerConfig, lambda config: pytest.fail("tagger built"))
         register_pack("spans", _SpeechCountConfig, _SpeechCountPack)
+        register_pack("pair", _PairConfig, _PairPack)
         yield
 
 
@@ -173,3 +208,38 @@ def test_merge_rows_orders_by_record_then_channel_mixed_last() -> None:
         ("a", None, {"y": 2}),
         ("b", 0, {"x": 1}),
     ]
+
+
+def test_keep_computes_only_the_listed_features_of_a_named_pack(
+    tmp_path: Path, write_tracks: TrackWriter
+) -> None:
+    """The other features of that pack are out of specs and rows; other packs are untouched."""
+    path = write_tracks(tmp_path / "a.mkv", [1])
+    config = FeaturesConfig(
+        vad={"type": "counting"},
+        tagger={"type": "none"},
+        packs=[{"type": "pair"}, {"type": "spans"}],
+        keep={"pair": ["high"]},
+    )
+    runner = FeatureRunner.from_config(config, Components(config.vad, config.tagger))
+    with FeatureCache(tmp_path / "cache.sqlite") as cache:
+        (row,) = runner.compute(SampleRecord(id="a", audio=path), cache)
+
+    assert [spec.name for spec in runner.specs] == ["high", "spans"]
+    assert dict(row.values) == {"high": 2, "spans": 0}
+
+
+@pytest.mark.parametrize(
+    ("keep", "message"),
+    [({"nope": ["low"]}, "pack 'nope'"), ({"pair": ["middle"]}, "no feature 'middle'")],
+)
+def test_keep_naming_something_that_does_not_exist_is_an_error(
+    keep: dict[str, list[str]], message: str
+) -> None:
+    """A typo in the short list must not silently keep or drop the wrong features."""
+    config = FeaturesConfig(
+        vad={"type": "counting"}, tagger={"type": "none"}, packs=[{"type": "pair"}], keep=keep
+    )
+
+    with pytest.raises(ValueError, match=message):
+        FeatureRunner.from_config(config, Components(config.vad, config.tagger))
