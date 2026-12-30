@@ -209,3 +209,21 @@ def test_levels_are_stored_and_read_back_without_decoding(
 
     monkeypatch.setattr("paribus.engine.features.context.load_audio", no_decoding)
     assert RecordContext(record, _components(), cache).levels() == first
+
+
+def test_snr_is_cached_per_vad_and_read_back_without_decoding(
+    record: SampleRecord, cache: FeatureCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The estimate is stored; a second context decodes nothing, another VAD misses."""
+    first = RecordContext(record, _components(), cache).snr()
+    # A silent file has no speech power, so the estimate is None on each of two channels.
+    assert first == [None, None]
+
+    def no_decoding(record: SampleRecord) -> AudioData:
+        """Fail the test if anything decodes the audio."""
+        raise AssertionError("the audio was decoded")
+
+    monkeypatch.setattr("paribus.engine.features.context.load_audio", no_decoding)
+    assert RecordContext(record, _components(), cache).snr() == first
+    with pytest.raises(AssertionError, match="decoded"):
+        RecordContext(record, _components(end=0.07), cache).snr()

@@ -15,6 +15,7 @@ block or with every block gated out as silence.
 """
 
 import math
+from collections.abc import Sequence
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict
@@ -27,6 +28,11 @@ CLIP_LEVEL = 0.999
 
 # Length of a BS.1770 gating block, in seconds; a shorter channel has no loudness.
 _BLOCK_S = 0.4
+
+# An SNR estimate needs at least this much non-speech audio to call it noise.
+MIN_NOISE_S = 0.5
+# Ceiling of the estimate, for audio whose pauses are digital silence (no noise at all).
+MAX_SNR_DB = 60.0
 
 
 class ChannelLevels(BaseModel):
@@ -119,3 +125,40 @@ def audio_levels(audio: AudioData, codec: str) -> AudioLevels:
         codec=codec,
         channels=[channel_levels(samples, audio.sample_rate) for samples in audio.samples],
     )
+
+
+def estimate_snr(
+    samples: Samples, sample_rate: int, speech: Sequence[tuple[float, float]]
+) -> float | None:
+    """Estimate one channel's signal-to-noise ratio in dB from where the VAD heard speech.
+
+    It is the power of the samples inside the speech spans over the power of the samples
+    outside them. This is a rough estimate: speech power includes the noise under it, so
+    a noisy channel reads a little high, and music or a second speaker in the pauses
+    counts as noise. It needs no model beyond the VAD. Spans are in seconds and may run
+    past the audio.
+
+    Args:
+        samples: One channel, shaped (frames,).
+        sample_rate: The audio's own rate.
+        speech: The channel's speech spans, as the VAD gives them.
+
+    Returns:
+        The ratio in dB, capped at `MAX_SNR_DB` when the pauses are digital silence;
+        None when there is no speech, no speech power, or under `MIN_NOISE_S` of
+        non-speech to measure the noise on.
+    """
+    in_speech = np.zeros(samples.shape[0], dtype=bool)
+    for start, end in speech:
+        in_speech[max(0, int(start * sample_rate)) : max(0, int(end * sample_rate))] = True
+    speech_samples = samples[in_speech].astype(np.float64)
+    noise_samples = samples[~in_speech].astype(np.float64)
+    if speech_samples.size == 0 or noise_samples.size < MIN_NOISE_S * sample_rate:
+        return None
+    speech_power = float(np.mean(speech_samples**2))
+    noise_power = float(np.mean(noise_samples**2))
+    if speech_power == 0.0:
+        return None
+    if noise_power == 0.0:
+        return MAX_SNR_DB
+    return min(MAX_SNR_DB, 10.0 * math.log10(speech_power / noise_power))

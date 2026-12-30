@@ -21,7 +21,14 @@ from paribus.components.asr.sources import TranscriptSource
 from paribus.components.tagger import TAGGERS, Tagger, Tags
 from paribus.components.vad import VADS, Span, Vad
 from paribus.engine.audio import AudioData, load_audio, probe_tracks
-from paribus.engine.features.signal import CLIP_LEVEL, AudioLevels, audio_levels
+from paribus.engine.features.signal import (
+    CLIP_LEVEL,
+    MAX_SNR_DB,
+    MIN_NOISE_S,
+    AudioLevels,
+    audio_levels,
+    estimate_snr,
+)
 from paribus.engine.registry import Prepared
 from paribus.engine.types import SampleRecord
 from paribus.store.feature_cache import (
@@ -39,6 +46,7 @@ _VERSION = "1"
 _SPANS = TypeAdapter(list[list[Span]])
 _TAGS = TypeAdapter(list[Tags])
 _LEVELS = TypeAdapter(AudioLevels)
+_SNR = TypeAdapter(list[float | None])
 
 
 @cache
@@ -50,6 +58,13 @@ def _levels_fingerprint() -> Fingerprint:
     """
     versions = {**package_versions("pyloudnorm"), "feature": _VERSION}
     return Fingerprint(kind="levels", settings={"clip_level": CLIP_LEVEL}, versions=versions)
+
+
+def _snr_fingerprint(vad: Fingerprint) -> Fingerprint:
+    """Return the fingerprint of the SNR estimate: its limits and the VAD it is measured with."""
+    versions = {"feature": _VERSION}
+    settings = {"min_noise_s": MIN_NOISE_S, "max_snr_db": MAX_SNR_DB, "vad": vad.digest}
+    return Fingerprint(kind="snr", settings=settings, versions=versions)
 
 
 class Component[C: BaseModel, T]:
@@ -131,6 +146,7 @@ class RecordContext:
         self._speech: list[list[Span]] | None = None
         self._tags: list[Tags] | None = None
         self._levels: AudioLevels | None = None
+        self._snr: list[float | None] | None = None
         self._transcription: Transcription | None = None
         self._transcribed = False
 
@@ -162,6 +178,27 @@ class RecordContext:
             key = CacheKey.for_record(self.record, tagger.fingerprint)
             self._tags = cached(self._cache, key, _TAGS, lambda: tagger.get().tags(self.audio()))
         return self._tags
+
+    def snr(self) -> list[float | None]:
+        """Return every channel's SNR estimate in dB, from the cache when stored.
+
+        It follows the shared VAD, so a VAD with other settings has its own entries.
+        """
+        if self._snr is None:
+            key = CacheKey.for_record(
+                self.record, _snr_fingerprint(self._components.vad.fingerprint)
+            )
+            self._snr = cached(self._cache, key, _SNR, self._measure_snr)
+        return self._snr
+
+    def _measure_snr(self) -> list[float | None]:
+        """Estimate each channel's SNR from its own speech spans."""
+        audio = self.audio()
+        speech = self.speech()
+        return [
+            estimate_snr(samples, audio.sample_rate, speech[channel])
+            for channel, samples in enumerate(audio.samples)
+        ]
 
     def _measure_levels(self) -> AudioLevels:
         """Decode the audio and measure it; the codec comes from the record's track header."""

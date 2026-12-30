@@ -1,4 +1,4 @@
-"""Tests for paribus.engine.features.signal: peak, clipping and loudness of one channel."""
+"""Tests for paribus.engine.features.signal: levels and SNR estimate of one channel."""
 
 import math
 
@@ -7,8 +7,10 @@ import pytest
 
 from paribus.engine.audio import AudioData, Samples
 from paribus.engine.features.signal import (
+    MAX_SNR_DB,
     audio_levels,
     clipping_ratio,
+    estimate_snr,
     loudness_lufs,
     peak_dbfs,
 )
@@ -65,3 +67,49 @@ def test_audio_levels_measure_every_channel_apart() -> None:
     assert first.loudness_lufs is not None
     assert math.isfinite(first.loudness_lufs)
     assert (second.peak_dbfs, second.loudness_lufs, second.clipping_ratio) == (None, None, 0.0)
+
+
+def _noise_then_tone(speech_amplitude: float, noise_amplitude: float) -> Samples:
+    """Return 2 s of 8 kHz audio: 1 s of noise (0-1 s), then 1 s of a tone (1-2 s)."""
+    rate = 8000
+    rng = np.random.default_rng(0)
+    noise = noise_amplitude * rng.standard_normal(rate)
+    tone = speech_amplitude * np.sin(2 * np.pi * 440 * np.arange(rate) / rate)
+    return np.concatenate([noise, tone]).astype(np.float32)
+
+
+def test_snr_is_speech_power_over_pause_power_in_db() -> None:
+    """A tone ten times the noise's amplitude (about) is about 17 dB above it."""
+    samples = _noise_then_tone(speech_amplitude=1.0, noise_amplitude=0.1)
+
+    snr = estimate_snr(samples, 8000, [(1.0, 2.0)])
+
+    # Tone power 0.5, noise power 0.01: 10 * log10(50) = 17.0 dB.
+    assert snr == pytest.approx(17.0, abs=0.3)
+
+
+def test_snr_is_capped_when_the_pauses_are_digital_silence() -> None:
+    """No noise at all is not an infinite SNR."""
+    samples = _noise_then_tone(speech_amplitude=1.0, noise_amplitude=0.0)
+
+    assert estimate_snr(samples, 8000, [(1.0, 2.0)]) == MAX_SNR_DB
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [[], [(0.0, 2.0)], [(0.0, 1.8)]],
+    ids=["no speech", "all speech", "under half a second of pause"],
+)
+def test_snr_is_none_without_speech_or_enough_pause(spans: list[tuple[float, float]]) -> None:
+    """The estimate needs both speech and at least `MIN_NOISE_S` of non-speech."""
+    samples = _noise_then_tone(speech_amplitude=1.0, noise_amplitude=0.1)
+
+    assert estimate_snr(samples, 8000, spans) is None
+
+
+def test_snr_ignores_spans_outside_the_audio() -> None:
+    """A VAD may pad a span past either end; that changes nothing."""
+    samples = _noise_then_tone(speech_amplitude=1.0, noise_amplitude=0.1)
+
+    assert estimate_snr(samples, 8000, [(1.0, 2.0)]) == estimate_snr(samples, 8000, [(1.0, 2.05)])
+    assert estimate_snr(samples, 8000, [(-0.1, 0.0), (1.0, 2.0)]) is not None
