@@ -19,9 +19,10 @@ from paribus.engine.features.asr_output_pack import (
     SPECS,
     compression_ratio,
     repetition_ratio,
+    text_in_silence_ratio,
     text_values,
 )
-from paribus.engine.types import SampleRecord, Transcript
+from paribus.engine.types import SampleRecord, TextSegment, Transcript, Word
 from paribus.store.feature_cache import FeatureCache
 
 _RATE = 16000
@@ -178,3 +179,49 @@ def test_compression_ratio_is_high_for_repetitive_text() -> None:
     looped = compression_ratio("thank you " * 30)
     sentence = compression_ratio("the quick brown fox jumps over the lazy dog")
     assert looped > 2.4 > sentence
+
+
+def _timed(*spans: Span) -> Transcript:
+    """Return a transcript with one word `w` per span, in one segment."""
+    words = [Word(text="w", start=start, end=end) for start, end in spans]
+    segment = TextSegment(start=0, end=9, text="", words=words)
+    return Transcript(text="w " * len(words), segments=[segment])
+
+
+def test_text_in_silence_counts_words_whose_middle_is_outside_speech() -> None:
+    """Words are judged by their middle: on the edge of speech counts as speech."""
+    transcript = _timed((0.1, 0.3), (0.9, 1.1), (1.4, 1.6), (3.0, 3.2))
+
+    # Speech is 0-0.5 and 1.0-1.5: the second word's middle (1.0) is in, the last two are out.
+    assert text_in_silence_ratio(transcript, [(0.0, 0.5), (1.0, 1.5)]) == pytest.approx(0.5)
+
+
+def test_text_over_no_speech_is_all_in_silence() -> None:
+    """With no speech at all, every timestamped word is in silence."""
+    assert text_in_silence_ratio(_timed((0.0, 0.2), (0.5, 0.7)), []) == 1.0
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        Transcript(text="hello"),
+        Transcript(text="hello", segments=[TextSegment(start=0, end=1, text="hello")]),
+        Transcript(text=""),
+    ],
+    ids=["no segments", "segments without words", "empty"],
+)
+def test_text_in_silence_is_unknown_without_word_timestamps(transcript: Transcript) -> None:
+    """No timestamps is None, not zero: it says nothing about silence."""
+    assert text_in_silence_ratio(transcript, [(0.0, 1.0)]) is None
+
+
+def test_the_pack_gives_text_in_silence_per_channel(tmp_path: Path) -> None:
+    """Channel 0 has speech to 0.5 s; the same words on silent channel 1 are all in silence."""
+    transcript = _timed((0.1, 0.3), (0.6, 0.8))
+    left, right = _rows(
+        tmp_path, Transcription((transcript, transcript), 1.0, None, None, per_channel=True)
+    )
+
+    assert left.values["text_in_silence_ratio"] == pytest.approx(0.5)
+    assert right.values["text_in_silence_ratio"] == 1.0
+    assert _rows(tmp_path, _run("hello"))[0].values["text_in_silence_ratio"] is None
