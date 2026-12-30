@@ -785,4 +785,9 @@ all sources. Build it with `python -m testsets.build recipe.yaml --out DIR`.
   tracks (CC BY, CC BY-SA, public domain), a minute from each. LibriSpeech records carry
   `meta.speaker`; split it with `keep_together: [source_id, speaker]`.
 
+- `recipes/earnings22-full.yaml` and `recipes/ami-sdm.yaml` (`design: observed`): real
+  recordings for the input portrait, imported as they are. Earnings-22 is 60 of its 125
+  hour-long calls; AMI is the first 2500 utterances of the far-field microphone, which are
+  the first few meetings of the test split, not a sample of all of them.
+
 Every revision in them is pinned to a commit sha, so they build the same sets anywhere.

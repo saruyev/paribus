@@ -1,0 +1,26 @@
+# Real, whole-call audio for the input portrait (sub-stage 0C): Earnings-22, 125 earnings
+# calls of about an hour each, in many accents. Nothing is corrupted or added: the records
+# are the calls as they are, with the dataset's own columns in `meta` as strata
+# (`meta.major_dialect_family`, `meta.language_family`, `meta.country_by_ticker`).
+# The `full` configuration is whole calls; `chunked` is the same calls cut into segments.
+# There is no symptom flag, so the portrait separates by stratum only (bench/portrait.md).
+# License: CC-BY-SA-4.0, as the README of the original (github.com/revdotcom/speech-datasets,
+# earnings22/README.md) states; the card of the Hub copy has no license field.
+name: earnings22-full
+design: observed
+audio: link
+records:
+  - source:
+      type: hf
+      name: earnings22_full
+      dataset: distil-whisper/earnings22
+      revision: 0a034f9ed86d33a3859d9025d3e621cf243773ab
+      subset: full
+      split: test
+      id_column: file_id
+      text_column: transcription
+      transcripts: reference
+      meta_columns: [ticker_symbol, country_by_ticker, major_dialect_family, language_family]
+      language: en
+      license: CC-BY-SA-4.0
+    limit: 60

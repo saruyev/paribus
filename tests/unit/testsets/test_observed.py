@@ -11,7 +11,7 @@ import pytest
 from paribus.engine.data import ManifestConfig, ManifestSource
 from testsets.build import main
 from testsets.observed import write_observed
-from testsets.recipe import ObservedRecipe
+from testsets.recipe import ObservedRecipe, load_observed
 
 _LICENSE = "private"
 
@@ -170,3 +170,13 @@ def test_the_command_line_builds_an_observed_recipe(
     monkeypatch.setattr(sys, "argv", ["build", str(recipe), "--out", str(out)])
     main()
     assert (out / "prod" / "manifest.jsonl").is_file()
+
+
+@pytest.mark.parametrize("name", ["earnings22-full", "ami-sdm"])
+def test_the_shipped_real_data_recipes_load_and_pin_a_revision(name: str) -> None:
+    """The recipes for real recordings are valid, read one Hub source and pin a commit sha."""
+    recipe = load_observed(Path("testsets/recipes") / f"{name}.yaml")
+
+    (entry,) = recipe.records
+    assert entry.limit is not None
+    assert len(str(entry.source["revision"])) == 40
