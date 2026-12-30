@@ -11,7 +11,9 @@ from bench.portrait import (
     correlation_groups,
     feature_stats,
     folded_auroc,
+    input_specs,
     input_values,
+    keep_file,
     numeric_columns,
     read_feature_rows,
     render,
@@ -159,3 +161,15 @@ def test_input_values_add_duplicates_and_the_report_lists_the_short_list(tmp_pat
     assert values["a"] == {"snr_db": 10.0, "duplicate_count": 2, "is_duplicate": True}
     assert values["c"]["duplicate_count"] == 1
     assert "- snr_db" in report and "## Proposed short list" in report
+
+
+def test_keep_file_is_per_pack_and_sets_duplicates_apart() -> None:
+    """The short list comes out as `FeaturesConfig.keep` takes it; a pack with none is omitted."""
+    owned = input_specs([{"type": "audio"}, {"type": "asr_output"}], ["audio"])
+
+    content = keep_file(owned, ["snr_db", "peak_dbfs", "duplicate_count"])
+
+    assert content == {
+        "keep": {"audio": ["peak_dbfs", "snr_db"]},
+        "set_level": ["duplicate_count"],
+    }

@@ -18,8 +18,8 @@ not a property of the input. Per-channel rows become one value per record
   least `--threshold` form a group.
 
 A group keeps one representative, the member that separates best, else the one with
-fewest gaps. Writes `portrait.md`, `portrait.csv` and `keep.yaml` (the proposed short
-list of feature names).
+fewest gaps. Writes `portrait.md`, `portrait.csv` and `keep.yaml` (the proposed short list,
+in the form the `keep` of a features config takes).
 """
 
 import argparse
@@ -41,6 +41,9 @@ from paribus.engine.features.runner import load_features_config
 from paribus.engine.reliability import auroc, average_ranks
 from paribus.engine.strata import FeatureValues
 from paribus.engine.types import MetaValue, SampleRecord
+
+# The owner of the set-level duplicate features in `input_specs` (they are not a pack).
+DUPLICATES = "duplicates"
 
 # Records two features must have in common before their correlation means anything.
 MIN_COMMON = 10
@@ -96,10 +99,32 @@ def read_feature_rows(path: Path) -> dict[str, list[FeatureRow]]:
 
 def input_specs(
     config_packs: Sequence[Mapping[str, Any]], kinds: Sequence[str]
-) -> list[FeatureSpec]:
-    """Return the features of the config's packs of the given types, then the duplicates'."""
-    specs = [spec for raw in config_packs if raw["type"] in kinds for spec in build_pack(raw).specs]
-    return [*specs, *DUPLICATE_SPECS]
+) -> dict[str, list[FeatureSpec]]:
+    """Return the input features by owner: the config's packs of the given types, then the set's.
+
+    The owner is the pack's name (what `FeaturesConfig.keep` is keyed by) or `duplicates`.
+    """
+    owned: dict[str, list[FeatureSpec]] = {}
+    for raw in config_packs:
+        if raw["type"] in kinds:
+            pack = build_pack(raw)
+            owned[pack.name] = list(pack.specs)
+    owned[DUPLICATES] = list(DUPLICATE_SPECS)
+    return owned
+
+
+def keep_file(owned: Mapping[str, Sequence[FeatureSpec]], keep: Sequence[str]) -> dict[str, Any]:
+    """Return the `keep.yaml` content: kept features per pack, as `FeaturesConfig.keep` takes them.
+
+    The set-level duplicate features are not a pack, so they are listed apart.
+    """
+    kept = set(keep)
+    names = {owner: [s.name for s in specs if s.name in kept] for owner, specs in owned.items()}
+    set_level = names.pop(DUPLICATES, [])
+    return {
+        "keep": {owner: found for owner, found in names.items() if found},
+        "set_level": set_level,
+    }
 
 
 def input_values(
@@ -294,7 +319,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     records = list(read_records(args.manifest))
-    specs = input_specs(load_features_config(args.features).packs, args.packs)
+    owned = input_specs(load_features_config(args.features).packs, args.packs)
+    specs = [spec for group in owned.values() for spec in group]
     values = input_values(read_feature_rows(args.features_jsonl), records, specs)
     columns = numeric_columns(values, specs)
     stats = feature_stats(
@@ -310,7 +336,7 @@ def main() -> None:
         [{**vars(s), "constant": s.constant, "strength": s.strength} for s in stats],
         args.out / "portrait.csv",
     )
-    (args.out / "keep.yaml").write_text(yaml.safe_dump({"keep": keep}), encoding="utf-8")
+    (args.out / "keep.yaml").write_text(yaml.safe_dump(keep_file(owned, keep)), encoding="utf-8")
     print(f"{len(keep)} of {len(stats)} features kept; wrote {args.out}")
 
 

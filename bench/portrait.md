@@ -37,4 +37,7 @@ in, not a claim about real traffic; decide on real records.
 
 ## Output
 
-`portrait.md` (table, groups, proposed short list), `portrait.csv`, `keep.yaml`.
+`portrait.md` (table, groups, proposed short list), `portrait.csv`, and `keep.yaml`: the short
+list in the form a features config takes, `keep: {audio: [names]}` per pack, with the set-level
+duplicate features under `set_level`. Paste `keep` into the config (`FeaturesConfig.keep`) to
+compute only those; the other packs keep all their features.
