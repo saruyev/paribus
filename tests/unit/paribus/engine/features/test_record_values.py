@@ -6,7 +6,11 @@ import pytest
 from pydantic import ValidationError
 
 from paribus.engine.features import FeatureRow, FeatureSpec, FeatureValue
-from paribus.engine.features.record_values import feature_values, record_values
+from paribus.engine.features.record_values import (
+    feature_values,
+    merge_feature_values,
+    record_values,
+)
 from paribus.engine.strata import MISSING, BinsConfig, BinsStratifier
 from paribus.engine.types import SampleRecord
 
@@ -100,3 +104,12 @@ def test_a_rule_that_needs_a_number_is_refused_on_text() -> None:
     """`min` of a codec means nothing."""
     with pytest.raises(ValidationError, match="needs a number"):
         FeatureSpec(name="codec", kind="str", means="x", across_channels="min")
+
+
+def test_merging_feature_values_joins_sources_and_refuses_a_clash() -> None:
+    """Pack values and set-level values of one record end up together."""
+    merged = merge_feature_values({"a": {"x": 1.0}, "b": {"x": 2.0}}, {"a": {"y": True}})
+
+    assert merged == {"a": {"x": 1.0, "y": True}, "b": {"x": 2.0}}
+    with pytest.raises(ValueError, match="given twice"):
+        merge_feature_values({"a": {"x": 1.0}}, {"a": {"x": 2.0}})

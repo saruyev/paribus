@@ -54,6 +54,25 @@ def feature_values(
     return {record_id: record_values(rows, specs) for record_id, rows in rows_by_record.items()}
 
 
+def merge_feature_values(*parts: FeatureValues) -> FeatureValues:
+    """Merge feature values of several sources (packs, set-level features) by record id.
+
+    A name two sources give for the same record is refused rather than overwritten.
+
+    Raises:
+        ValueError: If two parts give the same feature for the same record.
+    """
+    merged: dict[str, dict[str, MetaValue]] = {}
+    for part in parts:
+        for record_id, values in part.items():
+            target = merged.setdefault(record_id, {})
+            clash = target.keys() & values.keys()
+            if clash:
+                raise ValueError(f"record {record_id!r}: feature {sorted(clash)[0]!r} given twice")
+            target.update(values)
+    return merged
+
+
 def _present(rows: Sequence[FeatureRow], name: str) -> list[tuple[int | None, MetaValue]]:
     """Return `(channel, value)` of the rows that have a value of `name`."""
     return [(row.channel, row.values[name]) for row in rows if row.values.get(name) is not None]  # type: ignore[misc]
