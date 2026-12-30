@@ -1,0 +1,26 @@
+# Real meeting audio for the input portrait (sub-stage 0C): AMI, the far-field (single
+# distant) microphone. The Hub copy is cut into utterances (one record per utterance, with
+# `begin_time`/`end_time` in the meeting), so long pauses and the background between
+# utterances are not in it: SNR and speech ratio read differently than on whole calls.
+# `limit` takes the first rows in the dataset's order, which is meeting by meeting, so this
+# covers the first few meetings of the test split, not a sample of all of them; a wider set
+# needs a larger `limit`. Nothing is corrupted. `meta.meeting_id` and `meta.speaker_id`
+# are the strata. No symptom flag: the portrait separates by stratum only.
+name: ami-sdm
+design: observed
+audio: link
+records:
+  - source:
+      type: hf
+      name: ami_sdm
+      dataset: edinburghcstr/ami
+      revision: 46f28f2503e2ec48f8867a84eef356c70476beab
+      subset: sdm
+      split: test
+      id_column: audio_id
+      text_column: text
+      transcripts: reference
+      meta_columns: [meeting_id, microphone_id, speaker_id]
+      language: en
+      license: CC-BY-4.0
+    limit: 2500
