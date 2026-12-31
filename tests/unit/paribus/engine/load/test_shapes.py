@@ -1,5 +1,7 @@
 """Tests for paribus.engine.load.shapes: seeded Poisson shapes with real durations."""
 
+from itertools import pairwise
+
 import pytest
 from pydantic import ValidationError
 
@@ -51,9 +53,7 @@ def test_bursty_has_more_traffic_inside_bursts() -> None:
     arrivals = build_arrivals(raw).arrivals()
 
     starts = [arrival.start_s for arrival in arrivals]
-    long_gaps = [
-        later - earlier for earlier, later in zip(starts, starts[1:]) if later - earlier > 50
-    ]
+    long_gaps = [later - earlier for earlier, later in pairwise(starts) if later - earlier > 50]
 
     assert len(long_gaps) == 2  # three bursts, nothing between them
 
