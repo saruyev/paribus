@@ -381,6 +381,7 @@ Cost per request does not say how many GPUs a budget such as "at most 70 at peak
 - **Arrivals** (`arrivals.py`): one `Arrival(start_s, duration_s, key)` per request the pipeline received (a recording, a group or a chunk, whatever the user's pipeline counts as one), in seconds from the first arrival. Sources are registered like cost models (`register_arrivals`): `csv` reads the user's log (seconds or ISO times, durations in s or ms); `arrivals_from_records` takes the start from a record's `meta`. A log with no duration column is not enough: the duration is what keeps a GPU busy.
 - **Shapes** (`shapes.py`): `poisson`, `diurnal` and `bursty` build arrivals when no log exists. They are constant-rate segments filled by a seeded Poisson process, with durations drawn from real records. A shape is a scenario to size against, never evidence of the user's traffic (section 1, "What counts as evidence"), and reports mark it as synthetic.
 - **Profile** (`profile.py`): `build_profile` gives the peak number of requests in flight (a request is in flight for its audio duration, one that starts as another ends reuses its slot), when it first happens, the time-weighted mean and p50/p95/p99 of concurrency, requests and audio seconds per window, and the duration quantiles. Peak concurrency is the sizing number for streaming ASR; an offline pipeline that may queue work uses the audio per window instead.
+- **Sizing** (`sizing.py`): `gpus_needed(profile, ServiceModel)` gives the GPUs at peak, p95 and on average. `ServiceModel` is `throughput_x` (audio seconds per GPU second, 1 / RTF, measured on the target GPU in the setup that would run in production, never assumed), a `utilisation` target below 1 for headroom, and a mode: `realtime` sizes by requests in flight, `offline` by the audio arriving per window, to be finished within it. `fleet_cost_per_hour` prices the peak fleet with a `compute` cost. The throughput comes from the runs of level 0A and level 1; this module only converts.
 
 None of the public ASR datasets used here (AMI, Earnings-22) carries real arrival times, so real traffic comes from the user's log; the shapes are for what-if questions.
 
@@ -500,7 +501,7 @@ No fixed timebox: usefulness on real data comes before dates. Work is ordered in
 - [ ] A. Run the user's pipeline as modules, as it is, and measure it with trustworthy metrics (normalisation, ITN, error kinds, per stratum).
 - [ ] B. Real records enter test sets as they are: with outputs, a symptom flag, partial gold, several named outputs (including other providers').
 - [ ] C. A short, interpretable portrait of each input.
-- [ ] D. A load profile (arrival shape, concurrency, peak).
+- [x] D. A load profile (arrival shape, concurrency, peak) and the GPUs it needs at a measured throughput.
 - [ ] E. Word-timestamp accuracy.
 - [ ] F. Cleanup of what the levels above made redundant.
 
