@@ -374,6 +374,16 @@ Three components the pipeline often runs after the model, each needing its own b
 - **Diarization**: who spoke when, for mono recordings of several speakers. Low priority; one speaker per channel or track is a different case (section 5.1).
 - **Formatting / ITN**: the model's own punctuation and number formatting (Whisper has invented whole segments doing it) versus a separate text-normalization step, and currency, date and number formats.
 
+### 10.5 Load profile
+
+Cost per request does not say how many GPUs a budget such as "at most 70 at peak" needs; that depends on the traffic shape. `engine/load/` holds it.
+
+- **Arrivals** (`arrivals.py`): one `Arrival(start_s, duration_s, key)` per request the pipeline received (a recording, a group or a chunk, whatever the user's pipeline counts as one), in seconds from the first arrival. Sources are registered like cost models (`register_arrivals`): `csv` reads the user's log (seconds or ISO times, durations in s or ms); `arrivals_from_records` takes the start from a record's `meta`. A log with no duration column is not enough: the duration is what keeps a GPU busy.
+- **Shapes** (`shapes.py`): `poisson`, `diurnal` and `bursty` build arrivals when no log exists. They are constant-rate segments filled by a seeded Poisson process, with durations drawn from real records. A shape is a scenario to size against, never evidence of the user's traffic (section 1, "What counts as evidence"), and reports mark it as synthetic.
+- **Profile** (`profile.py`): `build_profile` gives the peak number of requests in flight (a request is in flight for its audio duration, one that starts as another ends reuses its slot), when it first happens, the time-weighted mean and p50/p95/p99 of concurrency, requests and audio seconds per window, and the duration quantiles. Peak concurrency is the sizing number for streaming ASR; an offline pipeline that may queue work uses the audio per window instead.
+
+None of the public ASR datasets used here (AMI, Earnings-22) carries real arrival times, so real traffic comes from the user's log; the shapes are for what-if questions.
+
 ---
 
 ## 11. LLM layer
