@@ -98,6 +98,8 @@ class Speed:
     Attributes:
         records: Timed runs counted, failed ones included.
         failed: Runs where the model failed; they are left out of the numbers below.
+        failed_wall_s: Wall time the failed runs took, in seconds: paid for, though left out
+            of the speed.
         audio_s: Audio of the successful runs, in seconds.
         wall_rtf: Wall time over audio time, the whole round trip: 0.05 is 20 audio
             seconds per second. None when no run succeeded.
@@ -109,6 +111,7 @@ class Speed:
 
     records: int
     failed: int
+    failed_wall_s: float
     audio_s: float
     wall_rtf: float | None
     rtf: float | None
@@ -211,6 +214,7 @@ def _speed(timings: Sequence[RecordTiming]) -> Speed:
     return Speed(
         records=len(timings),
         failed=len(timings) - len(done),
+        failed_wall_s=sum(t.wall_ms for t in timings if t.failed) / 1000,
         audio_s=audio_s,
         wall_rtf=wall_s / audio_s if audio_s > 0 else None,
         rtf=engine_s / audio_s if engine_s is not None and audio_s > 0 else None,

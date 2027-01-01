@@ -92,6 +92,7 @@ def test_a_failure_is_counted_and_left_out_of_the_speed() -> None:
     speed = measure(stub, [_record("ok"), _record("bad")], MeasureConfig(warmup=0)).speed()
 
     assert (speed.records, speed.failed) == (2, 1)
+    assert speed.failed_wall_s == pytest.approx(0.001)
     assert speed.wall_rtf == pytest.approx(0.2)
 
 
