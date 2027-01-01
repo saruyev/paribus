@@ -148,6 +148,17 @@ def per_channel[T](audio: AudioData, sample_rate: int, run: Callable[[Samples], 
     return [run(channel) for channel in copy.samples]
 
 
+def slice_audio(audio: AudioData, start_s: float, end_s: float) -> AudioData:
+    """Return a copy of `audio` from `start_s` to `end_s`, every channel, at its rate.
+
+    The copy carries no timeline: it is a piece of audio in memory, and where it sits in
+    the record is for whoever cut it to say. `audio` itself is not changed.
+    """
+    first = round(start_s * audio.sample_rate)
+    last = round(end_s * audio.sample_rate)
+    return AudioData(audio.samples[:, first:last].copy(), audio.sample_rate)
+
+
 def windows(samples: Samples, sample_rate: int, window_s: float) -> Samples:
     """Cut one channel into back-to-back windows of `window_s`, shaped (windows, frames).
 

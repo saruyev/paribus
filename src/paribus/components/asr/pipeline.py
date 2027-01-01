@@ -41,11 +41,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from paribus.components.asr import (
     Asr,
     check_language,
+    chunk_node,  # noqa: F401
     merge_node,  # noqa: F401
 )
 from paribus.components.asr.cost import CostModel, Usage, build_cost
 from paribus.components.asr.node import AsrNode, AsrNodeConfig
 from paribus.components.asr.signals import SignalKey, SignalSpec, declared_signals
+from paribus.components.lid import node as lid_node  # noqa: F401
 from paribus.components.vad import node as vad_node  # noqa: F401
 from paribus.engine.audio import load_audio
 from paribus.engine.nodes import Flow, Node, Part, prepare_node
@@ -129,6 +131,8 @@ class Transcription:
         cached: True when the transcripts and times come from an earlier run.
         node_ms: Wall time of each node of the pipeline, by node name; empty when the
             run was not made now.
+        notes: What the nodes did that the result should be read with (the model ran
+            in `auto` because it does not know the language the LID found).
     """
 
     transcripts: tuple[Transcript, ...]
@@ -140,6 +144,7 @@ class Transcription:
     per_channel: bool = True
     cached: bool = False
     node_ms: Mapping[str, float] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
 
     @property
     def failed(self) -> bool:
@@ -227,6 +232,7 @@ class Pipeline:
             usage=flow.usages[0] if flow.usages else None,
             error=flow.error,
             node_ms=dict(flow.timings_ms),
+            notes=flow.notes,
         )
 
     def runtime(self) -> dict[str, str]:
