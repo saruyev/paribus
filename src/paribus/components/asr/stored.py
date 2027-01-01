@@ -14,7 +14,7 @@ new tariff needs no new transcription. A failed run is not stored, so the next r
 tries again, as with every cached component.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
@@ -120,10 +120,13 @@ def transcription_key(pipeline: Pipeline, record: SampleRecord, language: str | 
 
     Reads the audio file to hash it, but does not decode it.
     """
-    settings = {
-        "asr": {k: v for k, v in pipeline.config.asr.items() if k not in _LABEL_FIELDS},
+    settings: dict[str, Any] = {
+        "asr": {k: v for k, v in pipeline.config.asr_settings.items() if k not in _LABEL_FIELDS},
         "language": language,
     }
+    # A pipeline of the one `asr` node keys as it always did, so stored runs stay valid.
+    if len(pipeline.config.node_entries) > 1:
+        settings["nodes"] = pipeline.config.node_entries
     runtime = {k: v for k, v in pipeline.runtime().items() if k not in _UNSTABLE_RUNTIME}
     fingerprint = Fingerprint(
         kind="asr", settings=settings, versions={**runtime, "pipeline": _VERSION}

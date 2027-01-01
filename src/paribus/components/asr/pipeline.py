@@ -12,23 +12,37 @@ cost: {type: compute, price_per_hour: 0.35}
 signals: []  # extra or overriding declarations, see `signals.py`
 ```
 
+That is the short form of a pipeline with one node. Several steps are written as `nodes:`
+(architecture section 10.6); exactly one node is the `asr` node, and `asr:` is the same as
+`nodes: [{type: asr, asr: ...}]`:
+
+```yaml
+name: turbo-fw
+nodes:
+  - {type: asr, asr: {type: faster-whisper, model: large-v3-turbo}}
+cost: {type: compute, price_per_hour: 0.35}
+```
+
 `Pipeline.transcribe` takes one record and returns a `Transcription`: one transcript per
-channel, the wall time and the engine's own time, the price, and the error when the
-model failed. A model failure is a result, kept and counted; a record that does not
-decode or a language the model cannot be told is the caller's error and is raised.
+channel, the wall time (and each node's share of it) and the engine's own time, the price,
+and the error when the model failed. A model failure is a result, kept and counted; a
+record that does not decode or a language the model cannot be told is the caller's
+error and is raised.
 """
 
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from paribus.components.asr import Asr, build_asr, check_language
+from paribus.components.asr import Asr, check_language
 from paribus.components.asr.cost import CostModel, Usage, build_cost
+from paribus.components.asr.node import AsrNode, AsrNodeConfig
 from paribus.components.asr.signals import SignalKey, SignalSpec, declared_signals
 from paribus.engine.audio import load_audio
+from paribus.engine.nodes import Flow, Node, Part, prepare_node
 from paribus.engine.types import SampleRecord, Transcript
 
 # The transcript signal in which a runtime reports its own engine time (sidecar protocol).
@@ -41,6 +55,9 @@ class PipelineConfig(BaseModel):
     Attributes:
         name: The pipeline's name in reports and stored results.
         asr: The ASR model's settings, as `build_asr` takes them; `type` is required.
+            The short form, for a pipeline of one node; give this or `nodes`.
+        nodes: The pipeline's nodes in order, each as `build_node` takes it, exactly one
+            of them an `asr` node. Give this or `asr`.
         cost: The cost model's settings, as `build_cost` takes them; None leaves
             transcriptions unpriced.
         signals: Signal declarations added to the ASR type's own, or replacing them.
@@ -49,21 +66,40 @@ class PipelineConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(min_length=1)
-    asr: dict[str, Any]
+    asr: dict[str, Any] | None = None
+    nodes: list[dict[str, Any]] | None = None
     cost: dict[str, Any] | None = None
     signals: list[SignalSpec] = Field(default_factory=list)
 
-    @field_validator("asr")
-    @classmethod
-    def _has_type(cls, value: dict[str, Any]) -> dict[str, Any]:
-        """Require the ASR `type` here, so signals can be looked up before the model loads.
+    @model_validator(mode="after")
+    def _one_way_to_say_nodes(self) -> "PipelineConfig":
+        """Require `asr` or `nodes` but not both, one `asr` node, and unique node names."""
+        if (self.asr is None) == (self.nodes is None):
+            raise ValueError("give either 'asr' or 'nodes', not both and not neither")
+        entries = self.node_entries
+        asr_nodes = [entry for entry in entries if entry.get("type") == "asr"]
+        if len(asr_nodes) != 1:
+            raise ValueError(f"a pipeline needs exactly one 'asr' node, got {len(asr_nodes)}")
+        AsrNodeConfig.model_validate(asr_nodes[0])
+        names = [entry.get("name") or entry.get("type") for entry in entries]
+        if len(set(names)) != len(names):
+            raise ValueError(f"node names must be unique, got {names}")
+        return self
 
-        Raises:
-            ValueError: If `type` is missing or not a string.
-        """
-        if not isinstance(value.get("type"), str):
-            raise ValueError("asr needs a 'type', the registered ASR type to build")
-        return value
+    @property
+    def node_entries(self) -> list[dict[str, Any]]:
+        """Return the nodes as YAML entries, the short form expanded to one `asr` node."""
+        if self.nodes is not None:
+            return self.nodes
+        return [{"type": "asr", "asr": self.asr}]
+
+    @property
+    def asr_settings(self) -> dict[str, Any]:
+        """Return the ASR model's settings, wherever the config wrote them."""
+        for entry in self.node_entries:
+            if entry.get("type") == "asr":
+                return dict(entry["asr"])
+        raise AssertionError("validated: one asr node")  # pragma: no cover
 
 
 @dataclass(frozen=True)
@@ -72,7 +108,7 @@ class Transcription:
 
     Attributes:
         transcripts: One transcript per channel; empty when the model failed.
-        wall_ms: The round trip of the model call, as paribus timed it; None when
+        wall_ms: The round trip of the whole pipeline, as paribus timed it; None when
             paribus did not run it (the pipeline's existing output).
         engine_ms: The engine's own time, summed over channels, when every channel's
             transcript reports one; None otherwise.
@@ -85,6 +121,8 @@ class Transcription:
         per_channel: False when `transcripts` holds one transcript for all channels
             mixed, as an existing output that does not say which channel spoke gives.
         cached: True when the transcripts and times come from an earlier run.
+        node_ms: Wall time of each node of the pipeline, by node name; empty when the
+            run was not made now.
     """
 
     transcripts: tuple[Transcript, ...]
@@ -95,6 +133,7 @@ class Transcription:
     error: str | None = None
     per_channel: bool = True
     cached: bool = False
+    node_ms: Mapping[str, float] = field(default_factory=dict)
 
     @property
     def failed(self) -> bool:
@@ -104,19 +143,19 @@ class Transcription:
 
 @dataclass(frozen=True)
 class Pipeline:
-    """An ASR model with its signal declarations and its cost model, run on records.
+    """Nodes run on records, with the signal declarations and the cost model of the ASR.
 
-    Built by `build_pipeline`; the model is loaded once and freed by `close`.
+    Built by `build_pipeline`; the models are loaded once and freed by `close`.
 
     Attributes:
         config: The settings it was built from; part of the key of stored results.
-        asr: The model.
+        nodes: The nodes in the order they run; one of them is the `asr` node.
         cost: The cost model, or None for unpriced runs.
         signals: Every declared signal by `(level, name)`: the ASR type's and the YAML's.
     """
 
     config: PipelineConfig
-    asr: Asr
+    nodes: tuple[Node, ...]
     cost: CostModel | None
     signals: Mapping[SignalKey, SignalSpec]
 
@@ -125,38 +164,57 @@ class Pipeline:
         """Return the pipeline's name in reports."""
         return self.config.name
 
+    @property
+    def asr(self) -> Asr:
+        """Return the model of the `asr` node."""
+        for node in self.nodes:
+            if isinstance(node, AsrNode):
+                return node.asr
+        raise AssertionError("built with one asr node")  # pragma: no cover
+
     def price(self, usage: Usage) -> float | None:
         """Return what `usage` costs under this pipeline's cost model; None without one."""
         return None if self.cost is None else self.cost.cost(usage)
 
     def transcribe(self, record: SampleRecord, language: str | None = None) -> Transcription:
-        """Transcribe `record`'s audio as it is, every channel, and time and price it.
+        """Run the nodes on `record`'s audio, every channel, and time and price the run.
+
+        The audio goes in as decoded, at its own rate, as one part; what nodes do to it
+        is theirs to say (architecture section 5.1).
 
         Args:
-            record: The record to transcribe; its audio is decoded at its own rate.
+            record: The record to transcribe.
             language: The language to tell the model; None leaves it to the model.
 
         Raises:
-            ValueError: If the model cannot be told `language`, or the audio does not
-                decode. Neither is the model's failure.
+            ValueError: If the model cannot be told `language`, the audio does not
+                decode, or the nodes leave more than one part of transcripts (a pipeline
+                that cuts the audio needs a node that merges it back).
         """
         check_language(self.asr, language)
-        audio = load_audio(record)
-        started = time.perf_counter()
-        try:
-            transcripts = tuple(self.asr.transcribe(audio, language))
-            error = None
-        except Exception as failure:
-            transcripts, error = (), f"{type(failure).__name__}: {failure}"
-        wall_s = time.perf_counter() - started
-        usage = Usage(audio_s=audio.duration, channels=audio.samples.shape[0], wall_s=wall_s)
+        flow = Flow(record=record, parts=(Part(load_audio(record)),), language=language)
+        for node in self.nodes:
+            started = time.perf_counter()
+            flow = node.run(flow)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            flow = replace(flow, timings_ms={**flow.timings_ms, node.name: elapsed_ms})
+            if flow.error is not None:
+                break
+        if flow.error is None and len(flow.transcripts) != 1:
+            raise ValueError(
+                f"the nodes left {len(flow.transcripts)} parts of transcripts, "
+                "a pipeline must end with one"
+            )
+        transcripts = () if flow.error is not None else flow.transcripts[0]
+        costs = [self.price(usage) for usage in flow.usages]
         return Transcription(
             transcripts=transcripts,
-            wall_ms=wall_s * 1000,
+            wall_ms=sum(flow.timings_ms.values()),
             engine_ms=_engine_ms(transcripts),
-            cost=self.price(usage),
-            usage=usage,
-            error=error,
+            cost=None if self.cost is None else sum(c for c in costs if c is not None),
+            usage=flow.usages[0] if flow.usages else None,
+            error=flow.error,
+            node_ms=dict(flow.timings_ms),
         )
 
     def runtime(self) -> dict[str, str]:
@@ -167,16 +225,21 @@ class Pipeline:
         """Return every setting the model applied, its runtime's defaults included."""
         return self.asr.settings()
 
+    def describe(self) -> list[dict[str, Any]]:
+        """Return every node's type, applied settings and runtime, in order."""
+        return [node.describe() | {"name": node.name} for node in self.nodes]
+
     def close(self) -> None:
-        """Free the model; the pipeline cannot transcribe afterwards."""
-        self.asr.close()
+        """Free every node's model; the pipeline cannot transcribe afterwards."""
+        for node in self.nodes:
+            node.close()
 
 
 def build_pipeline(raw: Mapping[str, Any]) -> Pipeline:
-    """Build a pipeline from its YAML settings; the model is loaded last.
+    """Build a pipeline from its YAML settings; the models are loaded last.
 
-    The cost model and the signal declarations are checked first, so a typo there fails
-    before a model spends minutes loading.
+    The nodes' settings, the cost model and the signal declarations are all checked first,
+    so a typo there fails before a model spends minutes loading.
 
     Raises:
         ValueError: If a `type` is missing or not registered, or a signal is declared
@@ -185,8 +248,14 @@ def build_pipeline(raw: Mapping[str, Any]) -> Pipeline:
     """
     config = PipelineConfig.model_validate(raw)
     cost = None if config.cost is None else build_cost(config.cost)
-    signals = declared_signals(config.asr["type"], config.signals)
-    return Pipeline(config=config, asr=build_asr(config.asr), cost=cost, signals=signals)
+    signals = declared_signals(config.asr_settings["type"], config.signals)
+    prepared = [prepare_node(entry) for entry in config.node_entries]
+    return Pipeline(
+        config=config,
+        nodes=tuple(entry.build() for entry in prepared),
+        cost=cost,
+        signals=signals,
+    )
 
 
 def _engine_ms(transcripts: Sequence[Transcript]) -> float | None:
