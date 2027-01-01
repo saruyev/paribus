@@ -467,7 +467,7 @@ Measured:
 
 - Layered settings via pydantic-settings: code defaults → `config/base.yaml` → `config/<env>.yaml` (`PARIBUS_ENV`: dev, ci, live) → `PARIBUS_*` env vars.
 - `paribus.yaml` describes one dataset and pipeline; it is the user's file.
-- Dependencies are extras: one per component (`vad`, `tagger`, `lid`, `hf`) and one per ASR runtime (`faster-whisper`, `whisper-transformers`, `transformers-asr`), so a grid installs only what it compares. The torch build is chosen per environment by mutually exclusive extras: `cpu` today, a CUDA build added for GPU runs. Engines with dependencies that conflict with ours (NeMo) live in a sidecar with their own environment and lock.
+- Dependencies are extras: one per component (`vad`, `tagger`, `lid`, `hf`) and one per ASR runtime (`faster-whisper`, `whisper-transformers`, `transformers-asr`), so a grid installs only what it compares. The torch build is chosen per environment by mutually exclusive extras: `cpu` (CI, machines without a GPU) and `cu132` (CUDA 13.2, the GPU runs); `uv sync --all-extras` needs `--no-extra` for one of them. Engines with dependencies that conflict with ours (NeMo) live in a sidecar with their own environment and lock.
 - Secrets: profiles name a secret, never a value. Resolution: env var → `*_FILE` → OS keychain (`[keychain]` extra). Held as `SecretStr`, no `.env` autoload; a test asserts that no secret reaches cassettes, logs, results or spans.
 
 ---

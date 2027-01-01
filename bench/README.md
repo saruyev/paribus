@@ -37,6 +37,7 @@ paired), so a drop on `music_snr0` comes from the music, not from different phra
 
 ```bash
 uv sync --extra vad --extra cpu      # Silero, WebRTC and a CPU build of torch
+# On a GPU machine take the CUDA build instead: `--extra cu132` in place of `--extra cpu`.
 python -m bench.vad \
   --manifest ~/.cache/paribus/testsets/t0-components/manifest.jsonl \
   --manifest ~/.cache/paribus/testsets/t0-long/manifest.jsonl \

@@ -1,7 +1,7 @@
 .PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features portrait signals recovery whisper-sidecar sidecar-check demo report clean
 
 setup:
-	uv sync --frozen --all-extras --all-groups && uv run pre-commit install
+	uv sync --frozen --all-extras --no-extra cu132 --all-groups && uv run pre-commit install
 
 lint:
 	uv run ruff check . && uv run ruff format --check .

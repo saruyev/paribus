@@ -70,8 +70,15 @@ transformers-asr = [
 ]
 # Which torch build the environment gets; pick one when syncing with uv. Only uv reads
 # the sources below: `pip install paribus[vad]` leaves the torch build to you.
-# A GPU build (cuXXX) is added with the ASR adapters, as a conflicting extra.
+# `cpu` is the CPU-only build (CI and machines without a GPU); `cu132` is the CUDA 13.2 build
+# (the GPU runs). They conflict, so `--all-extras` needs `--no-extra` for one of them:
+#   uv sync --all-extras --no-extra cu132   # CPU, as CI and `make setup` do
+#   uv sync --all-extras --no-extra cpu     # GPU
 cpu = [
+    "torch>=2.9",
+    "torchaudio>=2.9",
+]
+cu132 = [
     "torch>=2.9",
     "torchaudio>=2.9",
 ]
@@ -83,9 +90,25 @@ name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
+# The CUDA build for Linux and Windows. PyTorch 2.15 publishes wheels for cu132 and cu134 only.
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv]
+# One torch build per environment.
+conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]
+
 [tool.uv.sources]
-torch = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
-torchaudio = [{ index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" }]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu132", extra = "cu132", marker = "sys_platform != 'darwin'" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", extra = "cpu", marker = "sys_platform != 'darwin'" },
+    { index = "pytorch-cu132", extra = "cu132", marker = "sys_platform != 'darwin'" },
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14"]
