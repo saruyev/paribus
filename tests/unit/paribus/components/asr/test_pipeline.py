@@ -2,6 +2,7 @@
 
 import wave
 from collections.abc import Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from paribus.components.asr.cost import Usage
 from paribus.components.asr.pipeline import Pipeline, build_pipeline
 from paribus.components.asr.signals import SignalSpec
 from paribus.engine.audio import AudioData
+from paribus.engine.nodes import Flow, Part, build_node
 from paribus.engine.types import SampleRecord, Transcript
 
 _RATE = 8000
@@ -228,3 +230,103 @@ def test_runtime_settings_and_close_reach_the_model() -> None:
     pipeline.close()
     assert isinstance(pipeline.asr, _FakeAsr)
     assert pipeline.asr.closed
+
+
+def test_nodes_form_runs_like_the_short_form(tmp_path: Path) -> None:
+    """`asr:` and `nodes: [asr]` are one pipeline: same transcripts, same price."""
+    node = {"type": "asr", "asr": {"type": "fake", "languages": ["en"]}}
+    cost = {"type": "per-audio", "price": 1, "unit_s": 1, "per_channel": True}
+    by_nodes = build_pipeline({"name": "p", "nodes": [node], "cost": cost})
+    record = _record(tmp_path)
+
+    expected = _pipeline().transcribe(record, "en")
+    result = by_nodes.transcribe(record, "en")
+
+    assert result.transcripts == expected.transcripts
+    assert result.cost == expected.cost
+    assert set(result.node_ms) == {"asr"}
+    assert result.wall_ms == pytest.approx(result.node_ms["asr"])
+
+
+def test_asr_and_nodes_together_or_neither_are_refused() -> None:
+    """A pipeline says its steps one way, and has exactly one ASR node."""
+    asr = {"type": "fake", "languages": ["en"]}
+    node = {"type": "asr", "asr": asr}
+    with pytest.raises(ValidationError, match="either 'asr' or 'nodes'"):
+        build_pipeline({"name": "p", "asr": asr, "nodes": [node]})
+    with pytest.raises(ValidationError, match="either 'asr' or 'nodes'"):
+        build_pipeline({"name": "p"})
+    with pytest.raises(ValidationError, match="exactly one 'asr' node, got 2"):
+        build_pipeline({"name": "p", "nodes": [node, {**node, "name": "again"}]})
+
+
+def test_node_names_must_be_unique() -> None:
+    """Timings are keyed by node name, so a node cannot take the ASR node's name."""
+    node = {"type": "asr", "asr": {"type": "fake", "languages": ["en"]}}
+    with pytest.raises(ValidationError, match="unique"):
+        build_pipeline({"name": "p", "nodes": [node, {"type": "other", "name": "asr"}]})
+
+
+def test_describe_lists_every_node_and_close_frees_them(tmp_path: Path) -> None:
+    """`describe` names each node with its applied settings; `close` frees the model."""
+    pipeline = _pipeline()
+    [described] = pipeline.describe()
+
+    assert described["name"] == "asr"
+    assert described["runtime"] == {"framework": "fake"}
+    assert described["settings"]["languages"] == ["en"]
+    pipeline.close()
+    assert isinstance(pipeline.asr, _FakeAsr)
+    assert pipeline.asr.closed
+
+
+def test_unmerged_parts_are_an_error_not_a_silent_loss(tmp_path: Path) -> None:
+    """A node that cuts the audio without a merge step after it leaves two parts: refused."""
+    pipeline = _pipeline()
+
+    class _Cut:
+        """A node that splits the audio in two, as an unmerged chunking node would."""
+
+        name = "cut"
+
+        def run(self, flow: Flow) -> Flow:
+            """Return the flow with its one part halved."""
+            audio = flow.parts[0].audio
+            half = audio.samples.shape[1] // 2
+            parts = (
+                Part(AudioData(audio.samples[:, :half], audio.sample_rate)),
+                Part(AudioData(audio.samples[:, half:], audio.sample_rate), offset_s=half / _RATE),
+            )
+            return replace(flow, parts=parts)
+
+        def describe(self) -> dict[str, Any]:
+            """Return the type."""
+            return {"type": "cut"}
+
+        def close(self) -> None:
+            """Hold nothing."""
+
+    cut = Pipeline(pipeline.config, (_Cut(), *pipeline.nodes), pipeline.cost, pipeline.signals)
+
+    with pytest.raises(ValueError, match="left 2 parts of transcripts"):
+        cut.transcribe(_record(tmp_path))
+
+
+def test_asr_node_asks_the_model_once_per_part(tmp_path: Path) -> None:
+    """Each part is one request with its own usage; a failure keeps the requests so far."""
+    record = _record(tmp_path, channels=1, seconds=1.0)
+    audio = AudioData(np.zeros((1, _RATE), dtype=np.float32), _RATE)
+    flow = Flow(record=record, parts=(Part(audio), Part(audio, offset_s=1.0)), language="en")
+
+    node = build_node({"type": "asr", "asr": {"type": "fake", "languages": ["en"]}})
+    done = node.run(flow)
+    broken = build_node(
+        {"type": "asr", "asr": {"type": "fake", "languages": ["en"], "fail": True}}
+    ).run(flow)
+
+    assert len(done.transcripts) == 2
+    assert [u.audio_s for u in done.usages] == [1.0, 1.0]
+    assert done.error is None
+    assert broken.transcripts == ()
+    assert len(broken.usages) == 1
+    assert broken.error == "RuntimeError: encoder index out of range"

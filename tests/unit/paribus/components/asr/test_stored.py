@@ -201,3 +201,13 @@ def test_language_from_record(tmp_path: Path, cache: FeatureCache) -> None:
     assert told.transcripts[0].text == "said in es"
     assert auto.transcripts[0].text == "said in None"
     assert _calls(pipeline) == 2
+
+
+def test_one_asr_node_keys_as_the_short_form(tmp_path: Path) -> None:
+    """`nodes: [asr]` and `asr:` are one pipeline, so they share stored runs."""
+    asr = {"type": "counting", "languages": ["en"]}
+    short = build_pipeline({"name": "p", "asr": asr})
+    long = build_pipeline({"name": "p", "nodes": [{"type": "asr", "asr": asr}]})
+    record = _record(tmp_path)
+
+    assert transcription_key(short, record, None) == transcription_key(long, record, None)
