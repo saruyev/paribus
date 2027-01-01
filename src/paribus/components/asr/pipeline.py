@@ -37,10 +37,16 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from paribus.components.asr import Asr, check_language
+# The built-in nodes register themselves on import, the way a user's plugin does.
+from paribus.components.asr import (
+    Asr,
+    check_language,
+    merge_node,  # noqa: F401
+)
 from paribus.components.asr.cost import CostModel, Usage, build_cost
 from paribus.components.asr.node import AsrNode, AsrNodeConfig
 from paribus.components.asr.signals import SignalKey, SignalSpec, declared_signals
+from paribus.components.vad import node as vad_node  # noqa: F401
 from paribus.engine.audio import load_audio
 from paribus.engine.nodes import Flow, Node, Part, prepare_node
 from paribus.engine.types import SampleRecord, Transcript
@@ -192,7 +198,13 @@ class Pipeline:
                 that cuts the audio needs a node that merges it back).
         """
         check_language(self.asr, language)
-        flow = Flow(record=record, parts=(Part(load_audio(record)),), language=language)
+        audio = load_audio(record)
+        flow = Flow(
+            record=record,
+            parts=(Part(audio),),
+            channels=audio.samples.shape[0],
+            language=language,
+        )
         for node in self.nodes:
             started = time.perf_counter()
             flow = node.run(flow)
