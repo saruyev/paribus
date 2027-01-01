@@ -345,3 +345,13 @@ def test_a_language_the_model_does_not_know_runs_in_auto_and_says_so() -> None:
     assert done.transcripts[0][0].language is None
     assert done.notes == ("the model does not know 'he', ran in auto",)
     assert node.run(replace(flow, language="en")).notes == ()
+
+
+def test_the_record_length_is_reported_even_when_nothing_is_sent(tmp_path: Path) -> None:
+    """`audio_s` is the decoded record, and `check_language` refuses what `transcribe` would."""
+    pipeline = _pipeline()
+
+    assert pipeline.transcribe(_record(tmp_path, seconds=1.5)).audio_s == pytest.approx(1.5)
+    with pytest.raises(ValueError, match="does not transcribe 'he'"):
+        pipeline.check_language("he")
+    pipeline.check_language(None)
