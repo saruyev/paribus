@@ -25,7 +25,7 @@ from typing import Any
 from pydantic import Field, field_validator
 
 from paribus.components.vad import Span, Vad, build_vad, union
-from paribus.engine.audio import AudioData
+from paribus.engine.audio import slice_audio
 from paribus.engine.nodes import Flow, Node, NodeConfig, Part, register_node
 
 
@@ -92,7 +92,7 @@ class VadTrimNode:
             self.config.merge_gap_s,
         )
         return [
-            Part(_slice(part.audio, start, end), offset_s=part.offset_s + start)
+            Part(slice_audio(part.audio, start, end), offset_s=part.offset_s + start)
             for start, end in spans
         ]
 
@@ -111,17 +111,6 @@ def _joined(spans: list[Span], gap_s: float) -> list[Span]:
         else:
             joined.append((start, end))
     return joined
-
-
-def _slice(audio: AudioData, start_s: float, end_s: float) -> AudioData:
-    """Return a copy of `audio` from `start_s` to `end_s`, every channel, at its rate.
-
-    The copy carries no timeline: it is a piece of audio in memory, and its place in the
-    record is the part's `offset_s`.
-    """
-    first = round(start_s * audio.sample_rate)
-    last = round(end_s * audio.sample_rate)
-    return AudioData(audio.samples[:, first:last].copy(), audio.sample_rate)
 
 
 def _build(config: VadTrimConfig) -> Node:

@@ -330,3 +330,18 @@ def test_asr_node_asks_the_model_once_per_part(tmp_path: Path) -> None:
     assert broken.transcripts == ()
     assert len(broken.usages) == 1
     assert broken.error == "RuntimeError: encoder index out of range"
+
+
+def test_a_language_the_model_does_not_know_runs_in_auto_and_says_so() -> None:
+    """A LID can be wrong: the model is not told a language it lacks, and a note says so."""
+    node = build_node({"type": "asr", "asr": {"type": "fake", "languages": ["en"]}})
+    audio = AudioData(np.zeros((1, _RATE), dtype=np.float32), _RATE)
+    record = SampleRecord(id="r", audio=Path("r.wav"))
+    flow = Flow(record=record, parts=(Part(audio),), language="he")
+
+    done = node.run(flow)
+
+    assert done.error is None
+    assert done.transcripts[0][0].language is None
+    assert done.notes == ("the model does not know 'he', ran in auto",)
+    assert node.run(replace(flow, language="en")).notes == ()

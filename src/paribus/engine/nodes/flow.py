@@ -56,6 +56,8 @@ class Flow:
             a failed request included, so every request can be priced.
         timings_ms: Wall time of each node that has run, by node name.
         error: `ErrorType: message` when the model failed; later nodes do not run.
+        notes: What a node did that the result should be read with, in words: the model
+            was not told the language because it does not know it, and the like.
     """
 
     record: SampleRecord
@@ -66,6 +68,7 @@ class Flow:
     usages: tuple[Usage, ...] = ()
     timings_ms: Mapping[str, float] = field(default_factory=dict)
     error: str | None = None
+    notes: tuple[str, ...] = ()
 
 
 class Node(Protocol):

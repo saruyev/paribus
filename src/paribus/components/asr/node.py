@@ -57,12 +57,14 @@ class AsrNode:
 
     def run(self, flow: Flow) -> Flow:
         """Transcribe each part, every channel; a model failure becomes `flow.error`."""
+        language, notes = self._usable(flow)
+        flow = replace(flow, notes=flow.notes + notes)
         results: list[tuple[Transcript, ...]] = []
         usages: list[Usage] = []
         for part in flow.parts:
             started = time.perf_counter()
             try:
-                transcripts = tuple(self.asr.transcribe(part.audio, flow.language))
+                transcripts = tuple(self.asr.transcribe(part.audio, language))
                 error = None
             except Exception as failure:
                 transcripts, error = (), f"{type(failure).__name__}: {failure}"
@@ -78,6 +80,22 @@ class AsrNode:
                 return replace(flow, transcripts=(), usages=tuple(usages), error=error)
             results.append(transcripts)
         return replace(flow, transcripts=tuple(results), usages=tuple(usages))
+
+    def _usable(self, flow: Flow) -> tuple[str | None, tuple[str, ...]]:
+        """Return the language to tell the model, and a note when it could not be told.
+
+        A language a node found (a LID can be wrong) that the model cannot be told or
+        does not know is not an error: the model runs in `auto` and the note says so, so
+        the miss is measured instead of hidden (architecture section 10.2).
+        """
+        language = flow.language
+        if language is None:
+            return None, ()
+        if not self.asr.forces_language:
+            return None, (f"the model cannot be told the language, ran in auto, not {language!r}",)
+        if language not in self.asr.languages:
+            return None, (f"the model does not know {language!r}, ran in auto",)
+        return language, ()
 
     def describe(self) -> dict[str, Any]:
         """Return the node's type, the model's applied settings and its runtime."""
