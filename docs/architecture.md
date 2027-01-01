@@ -66,7 +66,7 @@ Feature computation, statistics and experiments are deterministic code. The agen
 ## 2. User journey
 
 1. **Try it**: `uvx paribus demo` replays a recorded investigation on the bundled example (public speech with injected silence, music and noise). No key, no download.
-2. **Point at data**: `paribus init` writes `paribus.yaml`: where the inputs are (a folder or a manifest), where the existing outputs are (if any), which ASR adapter runs the pipeline for experiments, and what the cost model is.
+2. **Point at data**: `paribus init` writes `paribus.yaml`: where the inputs are (a folder or a manifest), where the existing outputs are (if any), the pipeline as a list of nodes (section 10.6) that runs for experiments, and what the cost model is.
 3. **Profile**: `paribus profile` computes features for a sample, drawn per stratum (customer, region, hour, codec, channels, duration, as the metadata and the audio allow), and shows the input landscape per stratum: duration, speech ratio, music, noise, language, duplicates. This step alone often answers the question.
 4. **Investigate**: `paribus investigate "transcripts contain text that was never said"` runs the loop: signals → slices → fixes → experiments.
 5. **Label on demand**: when the signals disagree or confidence is low, paribus asks for labels on a small, chosen set (`paribus label`: plays audio, shows the transcript, one key per verdict).
@@ -385,6 +385,26 @@ Cost per request does not say how many GPUs a budget such as "at most 70 at peak
 
 None of the public ASR datasets used here (AMI, Earnings-22) carries real arrival times, so real traffic comes from the user's log; the shapes are for what-if questions.
 
+### 10.6 The pipeline as nodes
+
+A pipeline is a list of **nodes**, one per step of the experiment flow (section 1): VAD trim, language ID, chunking, ASR, merge. Today's `Pipeline` (ASR, signals, cost) is the special case with one `asr` node. Without nodes the user's own pipeline (transformers, Whisper large-v2, their VAD, the built-in language ID) cannot be described, and one component cannot be swapped in an experiment.
+
+- A node takes a `Flow` (the record, the audio pieces with their offset in the record's time, the language, the transcripts, the time each node took) and returns the next one. `describe()` gives its settings and runtime, as `Asr.settings()` does. Nodes are registered with `register_node`, so a user's plugin adds one the way a built-in does (section 5.2).
+- **Audio contract** (section 5.1): a node that changes audio (`vad-trim`, `chunk`) is in the pipeline only because the user switched it on, and keeps the offset map (section 8). Channels are never mixed; every node answers per channel.
+- **Language** comes from a `lid` node in one of the four modes of section 10.2.
+- **Price and usage** count requests, that is pieces: a chunked record is several billed requests.
+- YAML gets `nodes:`; the old `asr`/`cost`/`signals` form stays and means `nodes: [asr]`.
+- **Swapping one node** is a change of one entry of `nodes:`. The description of the pipeline that produced a set's outputs (nodes, runtimes, settings) is stored beside the set, so an experiment re-runs the same records with one node changed.
+- Overlap at a chunk seam is removed with word timestamps (section 10.4), so chunking with overlap waits for them; the first chunking node cuts without overlap.
+
+### 10.7 Run and measure
+
+Running the pipeline as it is comes before any change (section 1, fit to constraints).
+
+- **Measurement** (`engine/measure.py`): per record and per node, the time, `rtf` and `wall_rtf` (section 10.1), with warmup and repeats; failures counted as results (section 10.2).
+- **Throughput is not latency.** One request at a time gives latency. The `throughput_x` that `gpus_needed` takes (section 10.5) is the audio seconds one GPU finishes per second when it is kept busy, so it is measured under load with several clients at once, on the target GPU, in the setup that would run in production. A runtime reached over a process or a network boundary (`openai-http`, `sidecar`) can be loaded this way; an in-process runtime is measured one request at a time and reported as latency only, never as saturated throughput.
+- **Metrics** (`engine/metrics.py`): a registry (`register_metric`), so a user adds entity, number or punctuation metrics without editing a paribus module. The strict score (today's NFKC, casefold, no punctuation) is what production gets; a normalized score next to it is what the model heard. Both are reported per stratum, with the error kinds (substitutions, deletions, insertions).
+
 ---
 
 ## 11. LLM layer
@@ -552,6 +572,8 @@ Done so far: data loading from a folder, a manifest or a Hugging Face dataset; t
 | Torch | build per environment through mutually exclusive extras |
 | Goal | pick a budget-fitting combination of models, runtimes, parameters and approaches for a balanced accuracy/latency trade-off, and find and change the faulty part of an existing pipeline |
 | Experiment flow | input data, pre-processing, transcription, post-processing, metrics, evaluation; modules are units that can be switched on and off |
+| Pipeline | a list of nodes (VAD trim, language ID, chunk, ASR, merge) registered like other components; the old one-model form stays |
+| Throughput | measured under load on the target GPU; in-process runtimes report latency only |
 | Chunking | an experiment (cut or not, and how), judged on latency against accuracy, not a default |
 | Pipeline outputs | never taken as the reference; judged by signals, disagreement or a judge |
 | Reproducibility | analysis recomputable from stored data; agent decisions via record/replay |
