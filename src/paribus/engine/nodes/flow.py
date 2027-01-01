@@ -46,6 +46,8 @@ class Flow:
     Attributes:
         record: The record being processed; never changes.
         parts: The audio to work on; one part until a node cuts it.
+        channels: Channels of the record's audio, so a flow with no parts left (no speech
+            found) can still answer one empty transcript per channel.
         language: The language to tell the model; None leaves it to the model. A
             language-ID node sets it.
         transcripts: Per part, one transcript per channel; empty until a transcribing
@@ -58,6 +60,7 @@ class Flow:
 
     record: SampleRecord
     parts: tuple[Part, ...]
+    channels: int = 1
     language: str | None = None
     transcripts: tuple[tuple[Transcript, ...], ...] = ()
     usages: tuple[Usage, ...] = ()
