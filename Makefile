@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features portrait signals recovery whisper-sidecar sidecar-check demo report clean
+.PHONY: setup lint format typecheck test test-integration testsets bench-vad bench-tagger bench-tagger-classes bench-lid bench-asr features measure portrait signals recovery whisper-sidecar sidecar-check demo report clean
 
 setup:
 	uv sync --frozen --all-extras --no-extra cu132 --all-groups && uv run pre-commit install
@@ -84,6 +84,16 @@ bench-asr:
 features:
 	uv run python -m bench.features --manifest $(DATA)/testsets/$(FEATURES_SET)/manifest.jsonl \
 		--features $(FEATURES) --pipeline $(FEATURES_ASR) --out $(DATA)/bench/features-$(FEATURES_SET)
+
+# Speed and throughput of one pipeline on one built set (the GPU machine; needs `--extra cu132`
+# for a CUDA run). MEASURE_WORKERS turns on the load levels.
+MEASURE_SET ?= t0-long
+MEASURE_PIPELINE ?= bench/grids/measure-whisper-turbo-cuda.yaml
+MEASURE_WORKERS ?=
+measure:
+	uv run python -m bench.measure --manifest $(DATA)/testsets/$(MEASURE_SET)/manifest.jsonl \
+		--pipeline $(MEASURE_PIPELINE) --stratum condition $(if $(MEASURE_WORKERS),--workers $(MEASURE_WORKERS)) \
+		--out $(DATA)/bench/measure-$(MEASURE_SET)
 
 # Which input features say something and which repeat each other, from a features run.
 PORTRAIT_LABEL ?=

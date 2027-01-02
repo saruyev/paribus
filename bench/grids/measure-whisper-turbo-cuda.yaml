@@ -1,0 +1,11 @@
+# The pipeline `python -m bench.measure` times on a CUDA machine: Whisper large-v3-turbo in
+# transformers, fp16, the runtime's own defaults otherwise. Unpriced: a GPU's price is the
+# user's to give (`cost: {type: compute, price_per_hour: ...}`).
+name: hf-turbo-cuda
+asr:
+  type: whisper-transformers
+  name: hf-turbo-cuda
+  model: openai/whisper-large-v3-turbo
+  device: cuda
+  dtype: float16
+  long_form: sequential
