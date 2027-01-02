@@ -131,6 +131,8 @@ class Transcription:
         cached: True when the transcripts and times come from an earlier run.
         node_ms: Wall time of each node of the pipeline, by node name; empty when the
             run was not made now.
+        audio_s: Length of the record's decoded audio, in seconds, whatever the nodes
+            then sent to the model; None when paribus did not decode it now.
         notes: What the nodes did that the result should be read with (the model ran
             in `auto` because it does not know the language the LID found).
     """
@@ -145,6 +147,7 @@ class Transcription:
     cached: bool = False
     node_ms: Mapping[str, float] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
+    audio_s: float | None = None
 
     @property
     def failed(self) -> bool:
@@ -186,6 +189,14 @@ class Pipeline:
     def price(self, usage: Usage) -> float | None:
         """Return what `usage` costs under this pipeline's cost model; None without one."""
         return None if self.cost is None else self.cost.cost(usage)
+
+    def check_language(self, language: str | None) -> None:
+        """Refuse a language the model cannot be told, before anything runs.
+
+        Raises:
+            ValueError: If the model cannot be told `language` or does not know it.
+        """
+        check_language(self.asr, language)
 
     def transcribe(self, record: SampleRecord, language: str | None = None) -> Transcription:
         """Run the nodes on `record`'s audio, every channel, and time and price the run.
@@ -233,6 +244,7 @@ class Pipeline:
             error=flow.error,
             node_ms=dict(flow.timings_ms),
             notes=flow.notes,
+            audio_s=audio.duration,
         )
 
     def runtime(self) -> dict[str, str]:
