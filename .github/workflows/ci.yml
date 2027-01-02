@@ -38,7 +38,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras --all-groups
+        run: uv sync --frozen --all-extras --no-extra cu132 --all-groups
 
       - name: Lint
         run: make lint
